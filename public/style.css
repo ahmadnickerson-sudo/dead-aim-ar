@@ -1030,3 +1030,37 @@ input[type="text"]:focus {
     grid-template-columns: 1fr;
   }
 }
+
+/* Holographic Red-Dot Reticle for M4 Carbine */
+.reticle-rifle .ret-dot {
+  width: 5px;
+  height: 5px;
+  left: -2.5px;
+  top: -2.5px;
+  background: #ff3b3b;
+  box-shadow: 0 0 8px #ff3b3b, 0 0 14px rgba(255, 59, 59, 0.7);
+}
+.reticle-rifle .ret-circle {
+  display: block;
+  width: 34px;
+  height: 34px;
+  left: -17px;
+  top: -17px;
+  border: 1.5px solid rgba(255, 70, 70, 0.75);
+  box-shadow: 0 0 10px rgba(255, 60, 60, 0.45);
+}
+.reticle-rifle .ret-line {
+  background: rgba(255, 90, 90, 0.85);
+}
+
+/* Victory / Defeat High-Res Weapon Showcase */
+.end-weapon-art {
+  background: radial-gradient(circle at center, rgba(56, 189, 248, 0.22), rgba(6, 20, 48, 0.75));
+  min-height: 110px;
+}
+.end-weapon-img {
+  max-width: 240px;
+  max-height: 110px;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.65));
+}

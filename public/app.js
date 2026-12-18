@@ -378,10 +378,14 @@
   function applySoloTargetDamage(target, dmg) {
     flashHitmarker();
     window.SoundEngine.playHitmarker();
+    const tx = target.x + target.w * 0.5;
+    const ty = target.y + target.h * 0.25;
     if (target.kind === "practice") {
       target.hp -= dmg;
       target.hitFlash = 1.0;
-      if (target.hp <= 0) {
+      const killed = target.hp <= 0;
+      weaponRenderer.addDamageNumber(tx, ty, killed ? "ELIMINATED!" : "-" + dmg, killed);
+      if (killed) {
         window.SoundEngine.playKillConfirm();
         state.soloKills += 1;
         addKillFeed(`ELIMINATED ${target.name}`);
@@ -632,6 +636,12 @@
         if (msg.attackerId === state.playerId) {
           flashHitmarker();
           window.SoundEngine.playHitmarker();
+          weaponRenderer.addDamageNumber(
+            window.innerWidth * 0.5,
+            window.innerHeight * 0.42,
+            msg.eliminated ? "ELIMINATED!" : "-" + msg.damage,
+            msg.eliminated
+          );
           if (msg.eliminated) {
             window.SoundEngine.playKillConfirm();
             addKillFeed(`ELIMINATED ${msg.victimName}`);
@@ -749,13 +759,8 @@
 
   // ===== BLUE VICTORY / DEFEAT END SCREEN =====
   function getWeaponSvgMarkup(weaponId) {
-    if (weaponId === "rifle") {
-      return `<svg viewBox="0 0 120 48"><path d="M6 19h26v3h9v-6h26v4h16v3h29v5H82v4H66l-3 13h-9l3-13H44l-4 14h-9l3-14H22v-5H6z M46 11h16v5H46z" fill="currentColor"/></svg>`;
-    }
-    if (weaponId === "shotgun") {
-      return `<svg viewBox="0 0 120 48"><path d="M6 21l22-3h84v5H76v5H48l-5 11H30l3-10-27 5z M50 24h29v6H50z" fill="currentColor"/></svg>`;
-    }
-    return `<svg viewBox="0 0 100 48"><path d="M12 12h62v11H54l-5 20H34l3-20H12z M74 15h9v5h-9z M28 23h18v7H33z" fill="currentColor"/></svg>`;
+    const spec = window.WEAPONS[weaponId] || window.WEAPONS.pistol;
+    return `<img src="${spec.asset}" alt="${spec.name}" class="end-weapon-img" />`;
   }
 
   function showEndScreen(summary, myId) {
@@ -1012,7 +1017,7 @@
 
     if (state.screen === "playing") {
       const opponents = state.isSolo ? [] : getAliveOpponents();
-      arEngine.drawTargetsAndMarkers(ctx, w, h, opponents);
+      arEngine.drawTargetsAndMarkers(ctx, w, h, opponents, now);
       weaponRenderer.drawEffects(ctx, w, h);
       weaponRenderer.drawWeapon(ctx, state.weapon, w, h, now);
     }

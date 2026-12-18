@@ -1,4 +1,4 @@
-// AR Camera, Simulated Practice Arena, COCO-SSD Person Detection, Torso Color Classifier & Practice Drones
+// AR Camera, Atmospheric CQB Shoot-House Arena, COCO-SSD Person Detection, Torso Color Classifier & Tactical Targets
 (function () {
   const SHIRT_COLORS = {
     red: { label: "Red", hex: "#ef4444" },
@@ -70,8 +70,8 @@
       this.video = videoEl;
       this.onStatusChange = onStatusChange || (() => {});
       this.cameraReady = false;
-      this.cameraMode = "simulated"; // "camera" | "simulated"
-      this.aiStatus = "idle"; // "idle" | "loading" | "ready" | "fallback"
+      this.cameraMode = "simulated";
+      this.aiStatus = "idle";
       this.model = null;
       this.detecting = false;
       this.lastDetectAt = 0;
@@ -158,23 +158,23 @@
 
     spawnPracticeWave(width, height) {
       const colors = ["red", "blue", "yellow", "green"];
-      const count = 3;
+      const dists = [6.2, 3.2, 4.8];
       this.practiceTargets = [];
-      for (let i = 0; i < count; i++) {
-        const dist = 2.4 + Math.random() * 5.2;
-        const boxH = Math.max(95, Math.min(height * 0.56, (0.68 / (dist / 2.2)) * height));
-        const boxW = boxH * 0.44;
+      for (let i = 0; i < 3; i++) {
+        const dist = dists[i] + (Math.random() - 0.5) * 0.8;
+        const boxH = Math.max(104, Math.min(height * 0.56, (0.68 / (dist / 2.2)) * height));
+        const boxW = boxH * 0.46;
         this.practiceTargets.push({
           id: "drone-" + Date.now() + "-" + i + "-" + Math.floor(Math.random() * 999),
           kind: "practice",
-          name: "TARGET " + (i + 1),
+          name: "HOSTILE " + (i + 1),
           shirtColor: colors[i % colors.length],
-          x: width * (0.2 + i * 0.28) + (Math.random() - 0.5) * 40,
-          y: height * 0.5 - boxH * 0.46 + (Math.random() - 0.5) * 28,
+          x: width * (0.18 + i * 0.28) + (Math.random() - 0.5) * 30,
+          y: height * 0.52 - boxH * 0.52 + (Math.random() - 0.5) * 20,
           w: boxW,
           h: boxH,
-          vx: (Math.random() < 0.5 ? -1 : 1) * (42 + Math.random() * 52),
-          vy: (Math.random() - 0.5) * 18,
+          vx: (Math.random() < 0.5 ? -1 : 1) * (38 + Math.random() * 48),
+          vy: (Math.random() - 0.5) * 14,
           distanceM: dist,
           hp: 100,
           maxHp: 100,
@@ -185,21 +185,21 @@
 
     respawnSinglePracticeTarget(width, height, index) {
       const colors = ["red", "blue", "yellow", "green"];
-      const dist = 2.2 + Math.random() * 5.8;
-      const boxH = Math.max(90, Math.min(height * 0.56, (0.68 / (dist / 2.2)) * height));
-      const boxW = boxH * 0.44;
+      const dist = 2.6 + Math.random() * 4.8;
+      const boxH = Math.max(100, Math.min(height * 0.56, (0.68 / (dist / 2.2)) * height));
+      const boxW = boxH * 0.46;
       const fromLeft = Math.random() < 0.5;
       return {
         id: "drone-" + Date.now() + "-" + Math.floor(Math.random() * 9999),
         kind: "practice",
-        name: "TARGET " + ((index % 3) + 1),
+        name: "HOSTILE " + ((index % 3) + 1),
         shirtColor: colors[Math.floor(Math.random() * colors.length)],
         x: fromLeft ? width * 0.14 : width * 0.86 - boxW,
-        y: height * 0.48 - boxH * 0.45 + (Math.random() - 0.5) * 32,
+        y: height * 0.5 - boxH * 0.5 + (Math.random() - 0.5) * 24,
         w: boxW,
         h: boxH,
-        vx: (fromLeft ? 1 : -1) * (48 + Math.random() * 64),
-        vy: (Math.random() - 0.5) * 22,
+        vx: (fromLeft ? 1 : -1) * (44 + Math.random() * 58),
+        vy: (Math.random() - 0.5) * 18,
         distanceM: dist,
         hp: 100,
         maxHp: 100,
@@ -208,7 +208,6 @@
     }
 
     update(dt, now, width, height) {
-      // Update practice targets
       if (this.practiceMode) {
         if (this.practiceTargets.length < 3) {
           this.practiceTargets.push(
@@ -216,7 +215,7 @@
           );
         }
         const padX = width * 0.08;
-        const minY = height * 0.15;
+        const minY = height * 0.16;
         const maxY = height * 0.82;
         for (const t of this.practiceTargets) {
           t.x += t.vx * dt;
@@ -235,11 +234,10 @@
             t.y = maxY - t.h;
             t.vy = -Math.abs(t.vy);
           }
-          t.hitFlash = Math.max(0, t.hitFlash - dt * 5);
+          t.hitFlash = Math.max(0, t.hitFlash - dt * 5.5);
         }
       }
 
-      // Throttled COCO-SSD detection on live camera
       if (
         this.cameraReady &&
         this.model &&
@@ -261,7 +259,6 @@
         const vw = this.video.videoWidth || 1280;
         const vh = this.video.videoHeight || 720;
 
-        // Map object-fit: cover coordinates from video to canvas
         const scale = Math.max(canvasW / vw, canvasH / vh);
         const drawW = vw * scale;
         const drawH = vh * scale;
@@ -294,9 +291,7 @@
           });
         }
         this.realDetections = out;
-      } catch {
-        // Ignore transient frame errors
-      }
+      } catch {}
     }
 
     _sampleTorsoColor(bx, by, bw, bh) {
@@ -356,100 +351,173 @@
     }
 
     drawSimulatedArena(ctx, width, height, now) {
-      // Tactical indoor CQB practice range background
-      const bg = ctx.createLinearGradient(0, 0, 0, height);
-      bg.addColorStop(0, "#0b1320");
-      bg.addColorStop(0.54, "#152236");
-      bg.addColorStop(0.55, "#111a26");
-      bg.addColorStop(1, "#090e16");
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, width, height);
+      const horizonY = height * 0.56;
+      const vpX = width * 0.5 + Math.sin(now * 0.00045) * 14;
 
-      const horizonY = height * 0.54;
-      const vpX = width * 0.5 + Math.sin(now * 0.0005) * 18;
+      // 1. Atmospheric industrial shoot-house wall & ceiling gradient
+      const wallGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+      wallGrad.addColorStop(0, "#050911");
+      wallGrad.addColorStop(0.45, "#0f1928");
+      wallGrad.addColorStop(1, "#182436");
+      ctx.fillStyle = wallGrad;
+      ctx.fillRect(0, 0, width, horizonY);
 
-      // Perspective floor grid
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.14)";
+      // 2. Concrete floor with specular depth reflection
+      const floorGrad = ctx.createLinearGradient(0, horizonY, 0, height);
+      floorGrad.addColorStop(0, "#101824");
+      floorGrad.addColorStop(0.35, "#141f2e");
+      floorGrad.addColorStop(1, "#070b12");
+      ctx.fillStyle = floorGrad;
+      ctx.fillRect(0, horizonY, width, height - horizonY);
+
+      // 3. Volumetric overhead warehouse light cones (cool cyan + warm sodium accent)
+      const lights = [
+        { x: width * 0.24, color: "56, 189, 248" },
+        { x: width * 0.5, color: "125, 211, 252" },
+        { x: width * 0.76, color: "245, 158, 11" },
+      ];
+      for (const l of lights) {
+        const cone = ctx.createRadialGradient(l.x, 0, 6, l.x, horizonY * 0.9, height * 0.65);
+        cone.addColorStop(0, `rgba(${l.color}, 0.16)`);
+        cone.addColorStop(0.55, `rgba(${l.color}, 0.05)`);
+        cone.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = cone;
+        ctx.beginPath();
+        ctx.moveTo(l.x - 28, 0);
+        ctx.lineTo(l.x + 28, 0);
+        ctx.lineTo(l.x + 170, horizonY + 80);
+        ctx.lineTo(l.x - 170, horizonY + 80);
+        ctx.closePath();
+        ctx.fill();
+
+        // Ceiling lamp fixture bar
+        ctx.fillStyle = `rgba(${l.color}, 0.75)`;
+        ctx.fillRect(l.x - 24, 6, 48, 3);
+      }
+
+      // 4. Steel warehouse vertical columns & back bay paneling
+      ctx.fillStyle = "#0b121e";
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.12)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 6; i++) {
+        const px = (width / 6) * i;
+        ctx.fillRect(px - 7, 0, 14, horizonY);
+        ctx.strokeRect(px - 7, 0, 14, horizonY);
+      }
+      // Horizontal steel beam
+      ctx.fillStyle = "#0d1523";
+      ctx.fillRect(0, horizonY - 2, width, 4);
+
+      // 5. Perspective concrete floor grid & range distance lanes
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.11)";
       ctx.lineWidth = 1;
       for (let i = -8; i <= 8; i++) {
         ctx.beginPath();
-        ctx.moveTo(vpX + i * 28, horizonY);
-        ctx.lineTo(vpX + i * 190, height);
+        ctx.moveTo(vpX + i * 26, horizonY);
+        ctx.lineTo(vpX + i * 200, height);
         ctx.stroke();
       }
       for (let r = 1; r <= 6; r++) {
-        const y = horizonY + Math.pow(r / 6, 1.7) * (height - horizonY);
+        const y = horizonY + Math.pow(r / 6, 1.72) * (height - horizonY);
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(width, y);
         ctx.stroke();
       }
 
-      // Back wall pillars & tactical crates
-      ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
-      ctx.lineWidth = 1.5;
-      const crates = [
-        [width * 0.09, horizonY - 46, 74, 72],
-        [width * 0.81, horizonY - 52, 82, 78],
-        [width * 0.44, horizonY - 26, 98, 44],
-      ];
-      for (const [x, y, w, h] of crates) {
-        ctx.fillRect(x, y, w, h);
-        ctx.strokeRect(x, y, w, h);
-      }
+      // 6. 3D-shaded CQB tactical cover barriers & steel crates
+      this._drawCoverBarrier(ctx, width * 0.06, horizonY - 54, 92, 82, true);
+      this._drawCoverBarrier(ctx, width * 0.82, horizonY - 62, 102, 90, false);
+      this._drawCoverBarrier(ctx, width * 0.42, horizonY - 30, 128, 48, true);
 
-      // Subtle arena watermark
+      // Subtle top watermark
       ctx.save();
-      ctx.font = "600 11px ui-monospace, monospace";
-      ctx.fillStyle = "rgba(148, 163, 184, 0.35)";
+      ctx.font = "700 10px ui-monospace, monospace";
+      ctx.fillStyle = "rgba(148, 163, 184, 0.34)";
       ctx.textAlign = "center";
-      ctx.fillText("SIMULATED AR PRACTICE ARENA • NO CAMERA DETECTED", width * 0.5, height * 0.13);
+      ctx.fillText("CQB TACTICAL SHOOT-HOUSE • SIMULATED AR MODE", width * 0.5, height * 0.13);
       ctx.restore();
     }
 
-    drawTargetsAndMarkers(ctx, width, height, opponents) {
+    _drawCoverBarrier(ctx, x, y, w, h, leftLit) {
+      ctx.save();
+      const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+      grad.addColorStop(0, leftLit ? "#263347" : "#182231");
+      grad.addColorStop(1, "#0d1420");
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+      ctx.lineWidth = 1.4;
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x, y, w, h);
+
+      // Top chamfered lip
+      ctx.fillStyle = "rgba(148, 163, 184, 0.16)";
+      ctx.fillRect(x, y, w, 5);
+
+      // Amber tactical hazard stripe
+      ctx.fillStyle = "rgba(245, 158, 11, 0.45)";
+      ctx.fillRect(x + 8, y + h - 12, w - 16, 4);
+      ctx.restore();
+    }
+
+    drawTargetsAndMarkers(ctx, width, height, opponents, now) {
       const targets = this.getActiveTargets();
+      const pulse = 0.5 + 0.5 * Math.sin((now || performance.now()) * 0.008);
 
       for (const t of targets) {
         const colorInfo = SHIRT_COLORS[t.shirtColor] || SHIRT_COLORS.red;
 
-        // Draw holographic tactical silhouette for practice targets
         if (t.kind === "practice") {
-          this._drawPracticeSilhouette(ctx, t, colorInfo.hex);
+          this._drawTacticalTarget(ctx, t, colorInfo.hex);
         }
 
-        // HUD AR target bracket (like the reel)
+        // Sleek animated AR lock-on brackets
         const bx = t.x;
         const by = t.y;
         const bw = t.w;
         const bh = t.h;
-        const corner = Math.max(10, Math.min(22, bw * 0.2));
+        const corner = Math.max(11, Math.min(24, bw * 0.22));
+        const pad = 3 + pulse * 2.5;
 
         ctx.save();
-        ctx.strokeStyle = t.hitFlash > 0 ? "#ffffff" : "#38bdf8";
-        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = t.hitFlash > 0 ? "#ffffff" : "rgba(56, 189, 248, 0.92)";
+        ctx.lineWidth = 2;
+        ctx.shadowColor = t.hitFlash > 0 ? "#ffffff" : "#38bdf8";
+        ctx.shadowBlur = 8;
 
-        // 4 corner brackets
+        // 4 corner brackets with breathing lock-on pulse
         ctx.beginPath();
-        ctx.moveTo(bx, by + corner);
-        ctx.lineTo(bx, by);
-        ctx.lineTo(bx + corner, by);
+        ctx.moveTo(bx - pad, by - pad + corner);
+        ctx.lineTo(bx - pad, by - pad);
+        ctx.lineTo(bx - pad + corner, by - pad);
 
-        ctx.moveTo(bx + bw - corner, by);
-        ctx.lineTo(bx + bw, by);
-        ctx.lineTo(bx + bw, by + corner);
+        ctx.moveTo(bx + bw + pad - corner, by - pad);
+        ctx.lineTo(bx + bw + pad, by - pad);
+        ctx.lineTo(bx + bw + pad, by - pad + corner);
 
-        ctx.moveTo(bx, by + bh - corner);
-        ctx.lineTo(bx, by + bh);
-        ctx.lineTo(bx + corner, by + bh);
+        ctx.moveTo(bx - pad, by + bh + pad - corner);
+        ctx.lineTo(bx - pad, by + bh + pad);
+        ctx.lineTo(bx - pad + corner, by + bh + pad);
 
-        ctx.moveTo(bx + bw - corner, by + bh);
-        ctx.lineTo(bx + bw, by + bh);
-        ctx.lineTo(bx + bw, by + bh - corner);
+        ctx.moveTo(bx + bw + pad - corner, by + bh + pad);
+        ctx.lineTo(bx + bw + pad, by + bh + pad);
+        ctx.lineTo(bx + bw + pad, by + bh + pad - corner);
         ctx.stroke();
 
-        // Distance pill above bracket (> 4.2m)
+        // Center chest lock-on diamond
+        const tcx = bx + bw * 0.5;
+        const tcy = by + bh * 0.36;
+        ctx.strokeStyle = t.hitFlash > 0 ? "#ffffff" : "rgba(255, 255, 255, 0.55)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(tcx, tcy - 7);
+        ctx.lineTo(tcx + 7, tcy);
+        ctx.lineTo(tcx, tcy + 7);
+        ctx.lineTo(tcx - 7, tcy);
+        ctx.closePath();
+        ctx.stroke();
+
+        // Glassmorphic distance & callsign pill above bracket
         const distText = `> ${t.distanceM.toFixed(1)}m`;
         let label = distText;
         if (t.kind === "person" && opponents && opponents.length > 0) {
@@ -459,22 +527,23 @@
           label = `${t.name} • ${distText}`;
         }
 
-        ctx.font = "700 12px ui-monospace, SFMono-Regular, monospace";
+        ctx.shadowBlur = 0;
+        ctx.font = "800 11px ui-monospace, SFMono-Regular, monospace";
         const textW = ctx.measureText(label).width;
-        const pillW = textW + 24;
+        const pillW = textW + 26;
         const pillH = 22;
         const px = Math.max(8, Math.min(width - pillW - 8, bx + bw / 2 - pillW / 2));
-        const py = Math.max(46, by - 28);
+        const py = Math.max(46, by - 32);
 
-        ctx.fillStyle = "rgba(8, 15, 28, 0.78)";
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
-        ctx.lineWidth = 1.2;
+        ctx.fillStyle = "rgba(6, 13, 24, 0.84)";
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+        ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.roundRect(px, py, pillW, pillH, 6);
         ctx.fill();
         ctx.stroke();
 
-        // Shirt color dot
+        // Shirt color indicator dot
         ctx.fillStyle = colorInfo.hex;
         ctx.beginPath();
         ctx.arc(px + 10, py + pillH / 2, 4, 0, Math.PI * 2);
@@ -485,63 +554,113 @@
         ctx.textBaseline = "middle";
         ctx.fillText(label, px + 18, py + pillH / 2 + 0.5);
 
-        // Health bar for practice target
+        // Segmented tactical health bar
         if (t.kind === "practice") {
-          const barW = Math.min(bw, 76);
+          const barW = Math.min(bw, 82);
           const barX = bx + (bw - barW) / 2;
-          const barY = by + bh + 6;
-          ctx.fillStyle = "rgba(0,0,0,0.6)";
-          ctx.fillRect(barX, barY, barW, 5);
-          ctx.fillStyle = t.hp > 40 ? "#22c55e" : "#ef4444";
-          ctx.fillRect(barX, barY, barW * Math.max(0, t.hp / t.maxHp), 5);
+          const barY = by + bh + 9;
+          ctx.fillStyle = "rgba(6, 13, 24, 0.8)";
+          ctx.fillRect(barX - 1, barY - 1, barW + 2, 7);
+          const ratio = Math.max(0, t.hp / t.maxHp);
+          ctx.fillStyle = ratio > 0.45 ? "#22c55e" : ratio > 0.22 ? "#f59e0b" : "#ef4444";
+          ctx.fillRect(barX, barY, barW * ratio, 5);
         }
 
         ctx.restore();
       }
     }
 
-    _drawPracticeSilhouette(ctx, t, accentHex) {
+    _drawTacticalTarget(ctx, t, accentHex) {
       const cx = t.x + t.w * 0.5;
-      const headR = t.w * 0.2;
-      const headY = t.y + headR + t.h * 0.04;
-      const torsoTop = headY + headR + 4;
-      const torsoH = t.h * 0.42;
+      const w = t.w;
+      const h = t.h;
+      const x = t.x;
+      const y = t.y;
+      const flash = t.hitFlash > 0;
 
       ctx.save();
-      ctx.globalAlpha = 0.88;
-      // Outer holographic glow
-      ctx.shadowColor = t.hitFlash > 0 ? "#ffffff" : accentHex;
-      ctx.shadowBlur = t.hitFlash > 0 ? 18 : 10;
+      // Ground shadow
+      ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.beginPath();
+      ctx.ellipse(cx, y + h + 2, w * 0.36, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
 
-      // Head
-      ctx.fillStyle = t.hitFlash > 0 ? "#ffffff" : "#1e293b";
-      ctx.strokeStyle = t.hitFlash > 0 ? "#ffffff" : accentHex;
-      ctx.lineWidth = 2;
+      // Tactical helmeted head
+      const headR = w * 0.17;
+      const headY = y + headR + h * 0.03;
+      ctx.fillStyle = flash ? "#ffffff" : "#1e293b";
+      ctx.strokeStyle = flash ? "#ffffff" : "#64748b";
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(cx, headY, headR, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Tactical torso vest (colored by shirtColor)
-      ctx.fillStyle = t.hitFlash > 0 ? "#ffffff" : accentHex;
+      // Tactical visor glint
+      if (!flash) {
+        ctx.fillStyle = accentHex;
+        ctx.fillRect(cx - headR * 0.65, headY - headR * 0.15, headR * 1.3, headR * 0.35);
+      }
+
+      // Neck & broad armored shoulders/torso
+      const shoulderY = headY + headR + 4;
+      const torsoH = h * 0.41;
+
+      const bodyGrad = ctx.createLinearGradient(x, shoulderY, x + w, shoulderY + torsoH);
+      bodyGrad.addColorStop(0, flash ? "#ffffff" : "#283548");
+      bodyGrad.addColorStop(1, flash ? "#e2e8f0" : "#111827");
+      ctx.fillStyle = bodyGrad;
       ctx.beginPath();
-      ctx.roundRect(t.x + t.w * 0.16, torsoTop, t.w * 0.68, torsoH, 8);
+      ctx.moveTo(cx - w * 0.16, shoulderY);
+      ctx.lineTo(cx + w * 0.16, shoulderY);
+      ctx.lineTo(x + w * 0.92, shoulderY + h * 0.07);
+      ctx.lineTo(x + w * 0.84, shoulderY + torsoH);
+      ctx.lineTo(x + w * 0.16, shoulderY + torsoH);
+      ctx.lineTo(x + w * 0.08, shoulderY + h * 0.07);
+      ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = flash ? "#ffffff" : "rgba(148, 163, 184, 0.45)";
+      ctx.lineWidth = 1.4;
       ctx.stroke();
 
-      // Center bullseye marker on torso
-      ctx.strokeStyle = "rgba(255,255,255,0.8)";
-      ctx.lineWidth = 1.5;
+      // Shirt-color tactical plate carrier vest on torso
+      const vestX = x + w * 0.23;
+      const vestY = shoulderY + h * 0.04;
+      const vestW = w * 0.54;
+      const vestH = torsoH * 0.78;
+      ctx.fillStyle = flash ? "#ffffff" : accentHex;
+      ctx.globalAlpha = flash ? 1 : 0.9;
       ctx.beginPath();
-      ctx.arc(cx, torsoTop + torsoH * 0.45, t.w * 0.13, 0, Math.PI * 2);
+      ctx.roundRect(vestX, vestY, vestW, vestH, 6);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // Plate carrier MOLLE straps & center scoring rings
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.lineWidth = 1.2;
+      for (let r = 1; r <= 3; r++) {
+        const ly = vestY + vestH * (0.25 * r);
+        ctx.beginPath();
+        ctx.moveTo(vestX + 4, ly);
+        ctx.lineTo(vestX + vestW - 4, ly);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(cx, vestY + vestH * 0.44, w * 0.11, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Legs
-      ctx.fillStyle = "#1e293b";
-      const legTop = torsoTop + torsoH + 3;
-      const legH = Math.max(12, t.y + t.h - legTop - 2);
-      ctx.fillRect(t.x + t.w * 0.22, legTop, t.w * 0.22, legH);
-      ctx.fillRect(t.x + t.w * 0.56, legTop, t.w * 0.22, legH);
+      // Tactical cargo legs & boots
+      const legTop = shoulderY + torsoH + 2;
+      const legH = Math.max(14, y + h - legTop);
+      ctx.fillStyle = flash ? "#ffffff" : "#182230";
+      ctx.fillRect(x + w * 0.22, legTop, w * 0.22, legH);
+      ctx.fillRect(x + w * 0.56, legTop, w * 0.22, legH);
+      // Knee pads
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(x + w * 0.23, legTop + legH * 0.38, w * 0.2, legH * 0.16);
+      ctx.fillRect(x + w * 0.57, legTop + legH * 0.38, w * 0.2, legH * 0.16);
 
       ctx.restore();
     }

@@ -55,6 +55,8 @@ async function run() {
     assert.strictEqual(st.ammo.mag, 12);
     assert.ok(st.practiceTargetCount >= 3, "Should spawn practice targets");
 
+    // Wait briefly so high-res weapon sprites decode cleanly
+    await page.waitForTimeout(350);
     // Fire pistol twice
     await page.dispatchEvent("#btn-fire", "pointerdown");
     await page.dispatchEvent("#btn-fire", "pointerup");
@@ -62,6 +64,7 @@ async function run() {
     await page.dispatchEvent("#btn-fire", "pointerdown");
     await page.dispatchEvent("#btn-fire", "pointerup");
 
+    await page.screenshot({ path: path.join(__dirname, "..", "shots", "04-pistol.png") });
     st = await page.evaluate(() => window.__DEADAIM__.getState());
     assert.strictEqual(st.ammo.mag, 10, "Pistol ammo should drop from 12 to 10");
 

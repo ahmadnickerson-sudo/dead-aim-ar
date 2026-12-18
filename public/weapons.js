@@ -1,4 +1,4 @@
-// Weapon specifications, first-person canvas gun renderer, shell casings & frag grenade animations
+// Weapon specs, AAA first-person weapon sprite renderer, muzzle VFX, tracers, smoke, shells, grenades & floating damage numbers
 (function () {
   const WEAPONS = {
     pistol: {
@@ -13,6 +13,13 @@
       damage: 25,
       spreadRadiusPx: 22,
       recoilKick: 1.0,
+      asset: "/assets/gun-pistol.png",
+      // Anchor & muzzle offsets relative to sprite box (0..1)
+      scaleW: 0.41,
+      offsetX: 0.56,
+      offsetY: 0.99,
+      muzzleNorm: [0.06, 0.14],
+      ejectNorm: [0.36, 0.18],
     },
     rifle: {
       id: "rifle",
@@ -25,7 +32,13 @@
       reloadMs: 1650,
       damage: 18,
       spreadRadiusPx: 30,
-      recoilKick: 0.75,
+      recoilKick: 0.72,
+      asset: "/assets/gun-rifle.png",
+      scaleW: 0.56,
+      offsetX: 0.49,
+      offsetY: 1.01,
+      muzzleNorm: [0.03, 0.24],
+      ejectNorm: [0.58, 0.52],
     },
     shotgun: {
       id: "shotgun",
@@ -40,25 +53,61 @@
       damageMid: 28,
       closeRangeM: 4.5,
       spreadRadiusPx: 74,
-      recoilKick: 1.7,
+      recoilKick: 1.65,
+      asset: "/assets/gun-shotgun.png",
+      scaleW: 0.56,
+      offsetX: 0.48,
+      offsetY: 1.01,
+      muzzleNorm: [0.04, 0.09],
+      ejectNorm: [0.54, 0.45],
     },
   };
 
+  function loadImg(src) {
+    const img = new Image();
+    img.decoding = "async";
+    img.src = src;
+    return img;
+  }
+
   class WeaponRenderer {
     constructor() {
+      this.sprites = {
+        pistol: loadImg(WEAPONS.pistol.asset),
+        rifle: loadImg(WEAPONS.rifle.asset),
+        shotgun: loadImg(WEAPONS.shotgun.asset),
+        grenade: loadImg("/assets/grenade.png"),
+      };
+
       this.recoil = 0;
       this.muzzleFlash = 0;
       this.muzzleSeed = 0;
       this.pumpProgress = 0;
-      this.reloadProgress = 0; // 0 = idle, 0..1 = reloading
+      this.reloadProgress = 0;
       this.isReloading = false;
       this.reloadStart = 0;
       this.reloadDur = 1200;
+
       this.shells = [];
+      this.tracers = [];
+      this.smoke = [];
+      this.embers = [];
       this.grenades = [];
       this.explosions = [];
+      this.damageNumbers = [];
       this.shakeTime = 0;
       this.shakeIntensity = 0;
+    }
+
+    _getWeaponBox(weaponId, width, height) {
+      const spec = WEAPONS[weaponId] || WEAPONS.pistol;
+      const img = this.sprites[weaponId];
+      const aspect = img && img.naturalWidth > 0 ? img.naturalHeight / img.naturalWidth : 0.6;
+      const drawW = Math.min(width * spec.scaleW, height * 1.18);
+      const drawH = drawW * aspect;
+      const x = width * spec.offsetX;
+      const y = height * spec.offsetY - drawH;
+      return { x, y, w: drawW, h: drawH, spec, img };
     }
 
     triggerFire(weaponId, width, height) {
@@ -66,27 +115,73 @@
       this.recoil = Math.min(1.6, this.recoil + spec.recoilKick);
       this.muzzleFlash = 1.0;
       this.muzzleSeed = Math.random() * Math.PI * 2;
+
       if (weaponId === "shotgun") {
         this.pumpProgress = 1.0;
-        this.addShake(0.18, 9);
+        this.addShake(0.2, 10);
       } else if (weaponId === "rifle") {
-        this.addShake(0.08, 3.5);
+        this.addShake(0.08, 3.8);
       } else {
-        this.addShake(0.09, 4.5);
+        this.addShake(0.09, 4.8);
       }
 
-      // Eject brass shell casing (or red 12G hull for shotgun)
-      const baseX = width * 0.74;
-      const baseY = height * 0.72;
+      const box = this._getWeaponBox(weaponId, width, height);
+      const mx = box.x + box.w * spec.muzzleNorm[0];
+      const my = box.y + box.h * spec.muzzleNorm[1];
+      const ex = box.x + box.w * spec.ejectNorm[0];
+      const ey = box.y + box.h * spec.ejectNorm[1];
+
+      // Bullet tracer(s) from barrel tip toward center crosshair
+      const tracerCount = weaponId === "shotgun" ? 5 : 1;
+      for (let i = 0; i < tracerCount; i++) {
+        const spread = weaponId === "shotgun" ? 58 : weaponId === "rifle" ? 14 : 6;
+        this.tracers.push({
+          x1: mx,
+          y1: my,
+          x2: width * 0.5 + (Math.random() - 0.5) * spread,
+          y2: height * 0.5 + (Math.random() - 0.5) * spread,
+          life: 0.085,
+          maxLife: 0.085,
+        });
+      }
+
+      // Volumetric muzzle smoke puffs drifting upward
+      for (let i = 0; i < (weaponId === "shotgun" ? 4 : 2); i++) {
+        this.smoke.push({
+          x: mx + (Math.random() - 0.5) * 10,
+          y: my + (Math.random() - 0.5) * 8,
+          vx: -18 - Math.random() * 24,
+          vy: -36 - Math.random() * 34,
+          r: 10 + Math.random() * 10,
+          grow: 28 + Math.random() * 18,
+          alpha: 0.28,
+          life: 0.55 + Math.random() * 0.3,
+          maxLife: 0.85,
+        });
+      }
+
+      // Eject spinning brass shell (or red 12G hull)
       this.shells.push({
-        x: baseX,
-        y: baseY,
-        vx: 140 + Math.random() * 110,
-        vy: -190 - Math.random() * 90,
+        x: ex,
+        y: ey,
+        vx: 150 + Math.random() * 115,
+        vy: -195 - Math.random() * 95,
         rot: Math.random() * Math.PI,
-        vrot: 10 + Math.random() * 12,
+        vrot: 12 + Math.random() * 14,
         isShotgun: weaponId === "shotgun",
         life: 0.75,
+      });
+    }
+
+    addDamageNumber(x, y, text, isKill) {
+      this.damageNumbers.push({
+        x: x + (Math.random() - 0.5) * 26,
+        y,
+        vy: -58,
+        text: String(text),
+        isKill: Boolean(isKill),
+        life: isKill ? 1.05 : 0.72,
+        maxLife: isKill ? 1.05 : 0.72,
       });
     }
 
@@ -103,10 +198,10 @@
     }
 
     launchGrenade(width, height, onDetonate) {
-      const startX = width * 0.78;
-      const startY = height * 0.84;
-      const endX = width * 0.5 + (Math.random() - 0.5) * 40;
-      const endY = height * 0.52 + (Math.random() - 0.5) * 24;
+      const startX = width * 0.8;
+      const startY = height * 0.86;
+      const endX = width * 0.5 + (Math.random() - 0.5) * 44;
+      const endY = height * 0.52 + (Math.random() - 0.5) * 26;
       this.grenades.push({
         startX,
         startY,
@@ -133,7 +228,7 @@
 
     update(dt, now) {
       this.recoil = Math.max(0, this.recoil - dt * 6.8);
-      this.muzzleFlash = Math.max(0, this.muzzleFlash - dt * 16);
+      this.muzzleFlash = Math.max(0, this.muzzleFlash - dt * 15);
       this.pumpProgress = Math.max(0, this.pumpProgress - dt * 2.2);
 
       if (this.isReloading) {
@@ -149,35 +244,86 @@
         this.shakeIntensity *= Math.pow(0.08, dt);
       }
 
-      // Shells
+      for (let i = this.tracers.length - 1; i >= 0; i--) {
+        this.tracers[i].life -= dt;
+        if (this.tracers[i].life <= 0) this.tracers.splice(i, 1);
+      }
+
+      for (let i = this.smoke.length - 1; i >= 0; i--) {
+        const p = this.smoke[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.r += p.grow * dt;
+        p.life -= dt;
+        if (p.life <= 0) this.smoke.splice(i, 1);
+      }
+
+      for (let i = this.embers.length - 1; i >= 0; i--) {
+        const e = this.embers[i];
+        e.x += e.vx * dt;
+        e.y += e.vy * dt;
+        e.vy += 420 * dt;
+        e.life -= dt;
+        if (e.life <= 0) this.embers.splice(i, 1);
+      }
+
       for (let i = this.shells.length - 1; i >= 0; i--) {
         const s = this.shells[i];
         s.x += s.vx * dt;
         s.y += s.vy * dt;
-        s.vy += 880 * dt;
+        s.vy += 900 * dt;
         s.rot += s.vrot * dt;
         s.life -= dt;
         if (s.life <= 0) this.shells.splice(i, 1);
       }
 
-      // Grenades
+      for (let i = this.damageNumbers.length - 1; i >= 0; i--) {
+        const d = this.damageNumbers[i];
+        d.y += d.vy * dt;
+        d.vy *= Math.pow(0.25, dt);
+        d.life -= dt;
+        if (d.life <= 0) this.damageNumbers.splice(i, 1);
+      }
+
       for (let i = this.grenades.length - 1; i >= 0; i--) {
         const g = this.grenades[i];
         g.elapsed += dt;
         if (g.elapsed >= g.fuse) {
           this.grenades.splice(i, 1);
-          this.explosions.push({
-            x: g.endX,
-            y: g.endY,
-            elapsed: 0,
-            duration: 0.65,
-          });
-          this.addShake(0.45, 18);
+          this.explosions.push({ x: g.endX, y: g.endY, elapsed: 0, duration: 0.85 });
+          // Spawn glowing embers & dark blast smoke
+          for (let k = 0; k < 26; k++) {
+            const ang = Math.random() * Math.PI * 2;
+            const spd = 120 + Math.random() * 340;
+            this.embers.push({
+              x: g.endX,
+              y: g.endY,
+              vx: Math.cos(ang) * spd,
+              vy: Math.sin(ang) * spd - 90,
+              size: 2 + Math.random() * 3,
+              life: 0.5 + Math.random() * 0.45,
+              maxLife: 0.95,
+            });
+          }
+          for (let k = 0; k < 6; k++) {
+            this.smoke.push({
+              x: g.endX + (Math.random() - 0.5) * 40,
+              y: g.endY + (Math.random() - 0.5) * 30,
+              vx: (Math.random() - 0.5) * 50,
+              vy: -55 - Math.random() * 55,
+              r: 26 + Math.random() * 20,
+              grow: 65,
+              alpha: 0.5,
+              life: 0.9 + Math.random() * 0.4,
+              maxLife: 1.3,
+              dark: true,
+            });
+          }
+          this.addShake(0.48, 20);
           if (typeof g.onDetonate === "function") g.onDetonate();
         }
       }
 
-      // Explosions
       for (let i = this.explosions.length - 1; i >= 0; i--) {
         const ex = this.explosions[i];
         ex.elapsed += dt;
@@ -186,162 +332,255 @@
     }
 
     drawEffects(ctx, width, height) {
-      // Flying grenades
+      // Bullet tracers
+      for (const tr of this.tracers) {
+        const a = Math.max(0, tr.life / tr.maxLife);
+        ctx.save();
+        const grad = ctx.createLinearGradient(tr.x1, tr.y1, tr.x2, tr.y2);
+        grad.addColorStop(0, "rgba(255, 210, 120, 0)");
+        grad.addColorStop(0.55, `rgba(255, 225, 140, ${a * 0.85})`);
+        grad.addColorStop(1, `rgba(255, 255, 240, ${a})`);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(tr.x1, tr.y1);
+        ctx.lineTo(tr.x2, tr.y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Smoke puffs
+      for (const p of this.smoke) {
+        const a = Math.max(0, (p.life / p.maxLife) * p.alpha);
+        ctx.save();
+        const grad = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, p.r);
+        if (p.dark) {
+          grad.addColorStop(0, `rgba(35, 38, 44, ${a})`);
+          grad.addColorStop(1, "rgba(20, 22, 26, 0)");
+        } else {
+          grad.addColorStop(0, `rgba(215, 225, 238, ${a})`);
+          grad.addColorStop(1, "rgba(180, 195, 215, 0)");
+        }
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Flying frag grenades (using crisp generated PNG sprite)
+      const gImg = this.sprites.grenade;
       for (const g of this.grenades) {
         const t = Math.min(1, g.elapsed / g.fuse);
         const flightT = Math.min(1, t / 0.68);
         const x = g.startX + (g.endX - g.startX) * flightT;
         const arc = Math.sin(flightT * Math.PI) * (height * 0.34);
         const y = g.startY + (g.endY - g.startY) * flightT - arc;
-        const scale = 1.35 - flightT * 0.72;
+        const scale = 1.25 - flightT * 0.68;
 
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate(t * 14);
         ctx.scale(scale, scale);
 
-        // Frag body (olive drab pineapple/M67 style)
-        ctx.fillStyle = "#3a4d34";
-        ctx.strokeStyle = "#1b2418";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.ellipse(0, 2, 13, 15, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        if (gImg && gImg.complete && gImg.naturalWidth > 0) {
+          const gw = 38;
+          const gh = gw * (gImg.naturalHeight / gImg.naturalWidth);
+          ctx.drawImage(gImg, -gw / 2, -gh / 2, gw, gh);
+        } else {
+          ctx.fillStyle = "#3f5338";
+          ctx.beginPath();
+          ctx.ellipse(0, 2, 13, 16, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
-        // Highlight & tactical band
-        ctx.fillStyle = "#d4a62a";
-        ctx.fillRect(-11, -3, 22, 4);
-        ctx.fillStyle = "#7a8580";
-        ctx.fillRect(-5, -18, 10, 7);
-
-        // Fuse spark pulse
-        const pulse = 0.5 + 0.5 * Math.sin(g.elapsed * 32);
-        ctx.fillStyle = `rgba(255, ${Math.floor(140 + pulse * 115)}, 40, ${0.75 + pulse * 0.25})`;
+        // Blinking red/amber tactical fuse spark
+        const pulse = 0.5 + 0.5 * Math.sin(g.elapsed * 34);
+        const sparkGrad = ctx.createRadialGradient(4, -22, 1, 4, -22, 11 + pulse * 6);
+        sparkGrad.addColorStop(0, "rgba(255, 255, 220, 0.95)");
+        sparkGrad.addColorStop(0.4, `rgba(255, 90, 30, ${0.75 + pulse * 0.25})`);
+        sparkGrad.addColorStop(1, "rgba(255, 40, 0, 0)");
+        ctx.fillStyle = sparkGrad;
         ctx.beginPath();
-        ctx.arc(4, -19, 4 + pulse * 4, 0, Math.PI * 2);
+        ctx.arc(4, -22, 11 + pulse * 6, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
 
-        // Fuse countdown ring near grenade
+        // Fuse countdown pill
         const rem = Math.max(0, g.fuse - g.elapsed);
         ctx.save();
-        ctx.font = "700 12px ui-monospace, monospace";
+        ctx.font = "800 12px ui-monospace, monospace";
         ctx.fillStyle = rem < 0.45 ? "#ff4d4d" : "#ffd166";
         ctx.textAlign = "center";
-        ctx.fillText(rem.toFixed(1) + "s", x, y - 24 * scale);
+        ctx.fillText(rem.toFixed(1) + "s", x, y - 34 * scale);
         ctx.restore();
       }
 
       // Explosions
       for (const ex of this.explosions) {
         const t = ex.elapsed / ex.duration;
-        const maxR = Math.min(width, height) * 0.55;
-        const r = maxR * (0.25 + t * 0.9);
+        const maxR = Math.min(width, height) * 0.62;
+        const r = maxR * (0.22 + Math.pow(t, 0.65) * 0.95);
         const alpha = Math.max(0, 1 - t);
 
         ctx.save();
-        // Screen blast flash
-        if (t < 0.25) {
-          ctx.fillStyle = `rgba(255, 220, 150, ${(0.25 - t) * 1.4})`;
+        if (t < 0.22) {
+          ctx.fillStyle = `rgba(255, 225, 165, ${(0.22 - t) * 1.6})`;
           ctx.fillRect(0, 0, width, height);
         }
 
-        // Fireball gradient
-        const grad = ctx.createRadialGradient(ex.x, ex.y, r * 0.08, ex.x, ex.y, r);
-        grad.addColorStop(0, `rgba(255, 250, 210, ${alpha})`);
-        grad.addColorStop(0.35, `rgba(255, 130, 30, ${alpha * 0.85})`);
-        grad.addColorStop(0.7, `rgba(190, 45, 15, ${alpha * 0.45})`);
-        grad.addColorStop(1, "rgba(30, 30, 30, 0)");
+        const grad = ctx.createRadialGradient(ex.x, ex.y, r * 0.06, ex.x, ex.y, r);
+        grad.addColorStop(0, `rgba(255, 255, 230, ${alpha})`);
+        grad.addColorStop(0.28, `rgba(255, 155, 35, ${alpha * 0.92})`);
+        grad.addColorStop(0.62, `rgba(205, 50, 15, ${alpha * 0.55})`);
+        grad.addColorStop(1, "rgba(20, 20, 20, 0)");
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.arc(ex.x, ex.y, r, 0, Math.PI * 2);
         ctx.fill();
 
-        // Shockwave ring
-        ctx.strokeStyle = `rgba(255, 235, 190, ${alpha * 0.7})`;
-        ctx.lineWidth = Math.max(1, 6 * (1 - t));
+        // Shockwave distortion ring
+        ctx.strokeStyle = `rgba(255, 240, 200, ${alpha * 0.85})`;
+        ctx.lineWidth = Math.max(1.5, 8 * (1 - t));
         ctx.beginPath();
-        ctx.arc(ex.x, ex.y, r * 1.15, 0, Math.PI * 2);
+        ctx.arc(ex.x, ex.y, r * 1.18, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
 
-      // Ejected shell casings
+      // Glowing embers
+      for (const e of this.embers) {
+        const a = Math.max(0, e.life / e.maxLife);
+        ctx.fillStyle = `rgba(255, ${Math.floor(150 + a * 90)}, 40, ${a})`;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Spinning metallic shell casings
       for (const s of this.shells) {
         ctx.save();
         ctx.translate(s.x, s.y);
         ctx.rotate(s.rot);
         if (s.isShotgun) {
-          ctx.fillStyle = "#c92a2a";
-          ctx.fillRect(-7, -3, 10, 6);
-          ctx.fillStyle = "#d9a938";
-          ctx.fillRect(3, -3, 4, 6);
+          ctx.fillStyle = "#dc2626";
+          ctx.fillRect(-8, -3.5, 11, 7);
+          ctx.fillStyle = "#facc15";
+          ctx.fillRect(3, -3.5, 4.5, 7);
+          ctx.fillStyle = "rgba(255,255,255,0.45)";
+          ctx.fillRect(-7, -2.5, 9, 1.5);
         } else {
-          ctx.fillStyle = "#e0b341";
-          ctx.fillRect(-5, -2, 10, 4);
+          ctx.fillStyle = "#eab308";
+          ctx.fillRect(-6, -2.2, 12, 4.4);
+          ctx.fillStyle = "rgba(255,255,255,0.6)";
+          ctx.fillRect(-5, -1.5, 10, 1.2);
         }
+        ctx.restore();
+      }
+
+      // Floating damage numbers
+      for (const d of this.damageNumbers) {
+        const a = Math.max(0, Math.min(1, d.life / d.maxLife));
+        ctx.save();
+        ctx.font = d.isKill
+          ? "900 18px -apple-system, BlinkMacSystemFont, sans-serif"
+          : "900 15px ui-monospace, SFMono-Regular, monospace";
+        ctx.textAlign = "center";
+        ctx.fillStyle = d.isKill ? `rgba(250, 204, 21, ${a})` : `rgba(255, 90, 90, ${a})`;
+        ctx.strokeStyle = `rgba(5, 10, 20, ${a * 0.9})`;
+        ctx.lineWidth = 3.5;
+        ctx.strokeText(d.text, d.x, d.y);
+        ctx.fillText(d.text, d.x, d.y);
         ctx.restore();
       }
     }
 
     drawWeapon(ctx, weaponId, width, height, now) {
-      const swayX = Math.sin(now * 0.0022) * 5;
-      const swayY = Math.cos(now * 0.0044) * 3.5;
+      const swayX = Math.sin(now * 0.0021) * 5;
+      const swayY = Math.cos(now * 0.0042) * 3.5;
 
-      // Reload dip animation
       const reloadDip = this.isReloading
-        ? Math.sin(this.reloadProgress * Math.PI) * (height * 0.24)
+        ? Math.sin(this.reloadProgress * Math.PI) * (height * 0.28)
         : 0;
-      const reloadTilt = this.isReloading ? Math.sin(this.reloadProgress * Math.PI) * 0.35 : 0;
+      const reloadTilt = this.isReloading ? Math.sin(this.reloadProgress * Math.PI) * 0.34 : 0;
 
-      const recoilY = this.recoil * 18;
-      const recoilX = this.recoil * 10;
-      const recoilRot = this.recoil * 0.11;
+      // Subtle pump kick for shotgun
+      const pumpBack = weaponId === "shotgun" ? Math.sin(this.pumpProgress * Math.PI) * 14 : 0;
 
-      const scale = Math.min(width / 844, height / 390) * 1.05;
-      const anchorX = width * 0.71 + swayX + recoilX;
-      const anchorY = height * 0.99 + swayY + recoilY + reloadDip;
+      const recoilY = this.recoil * 16 + pumpBack * 0.35;
+      const recoilX = this.recoil * 12 + pumpBack * 0.6;
+      const recoilRot = this.recoil * 0.085;
+
+      const box = this._getWeaponBox(weaponId, width, height);
+      const { x, y, w, h, spec, img } = box;
+
+      const pivotX = x + w * 0.78;
+      const pivotY = y + h * 0.85;
 
       ctx.save();
-      ctx.translate(anchorX, anchorY);
-      ctx.scale(scale, scale);
+      ctx.translate(pivotX + swayX + recoilX, pivotY + swayY + recoilY + reloadDip);
       ctx.rotate(recoilRot + reloadTilt);
+      ctx.translate(-pivotX, -pivotY);
 
-      if (weaponId === "pistol") {
-        this._drawPistol(ctx);
-      } else if (weaponId === "rifle") {
-        this._drawRifle(ctx);
+      // Muzzle flash behind/at barrel tip
+      const mx = x + w * spec.muzzleNorm[0];
+      const my = y + h * spec.muzzleNorm[1];
+      this._drawMuzzleFlash(ctx, mx, my, weaponId === "shotgun" ? 84 : weaponId === "rifle" ? 64 : 52);
+
+      if (img && img.complete && img.naturalWidth > 0) {
+        // Subtle tactical drop shadow for depth over real camera feed
+        ctx.save();
+        ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+        ctx.shadowBlur = 18;
+        ctx.shadowOffsetY = 8;
+        ctx.drawImage(img, x, y, w, h);
+        ctx.restore();
+
+        // Warm muzzle-flash reflection glow cast onto front of gun
+        if (this.muzzleFlash > 0.08) {
+          ctx.save();
+          ctx.globalCompositeOperation = "lighter";
+          const lightR = w * 0.48;
+          const lg = ctx.createRadialGradient(mx, my, 4, mx + w * 0.14, my + h * 0.1, lightR);
+          lg.addColorStop(0, `rgba(255, 190, 80, ${this.muzzleFlash * 0.45})`);
+          lg.addColorStop(1, "rgba(255, 120, 20, 0)");
+          ctx.fillStyle = lg;
+          ctx.fillRect(x, y, w, h);
+          ctx.restore();
+        }
       } else {
-        this._drawShotgun(ctx);
+        // Ultra-fast loading fallback silhouette
+        ctx.fillStyle = "#1e293b";
+        ctx.fillRect(x + w * 0.15, y + h * 0.3, w * 0.75, h * 0.4);
       }
 
       ctx.restore();
     }
 
     _drawMuzzleFlash(ctx, x, y, size) {
-      if (this.muzzleFlash <= 0.05) return;
+      if (this.muzzleFlash <= 0.04) return;
       const a = this.muzzleFlash;
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(this.muzzleSeed);
 
-      // Outer glow
-      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, size * 1.5);
-      glow.addColorStop(0, `rgba(255, 250, 210, ${a})`);
-      glow.addColorStop(0.45, `rgba(255, 165, 35, ${a * 0.85})`);
-      glow.addColorStop(1, "rgba(255, 90, 0, 0)");
+      // Outer orange/amber bloom
+      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, size * 1.65);
+      glow.addColorStop(0, `rgba(255, 255, 235, ${a})`);
+      glow.addColorStop(0.32, `rgba(255, 185, 55, ${a * 0.9})`);
+      glow.addColorStop(0.68, `rgba(255, 95, 15, ${a * 0.42})`);
+      glow.addColorStop(1, "rgba(255, 60, 0, 0)");
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(0, 0, size * 1.5, 0, Math.PI * 2);
+      ctx.arc(0, 0, size * 1.65, 0, Math.PI * 2);
       ctx.fill();
 
-      // Star spikes
-      ctx.fillStyle = `rgba(255, 255, 230, ${a})`;
+      // Dynamic multi-spike hot plasma core
+      ctx.fillStyle = `rgba(255, 252, 230, ${a})`;
       ctx.beginPath();
-      const spikes = 7;
+      const spikes = 9;
       for (let i = 0; i < spikes * 2; i++) {
-        const rad = i % 2 === 0 ? size * (0.9 + (i % 3) * 0.25) : size * 0.28;
+        const rad = i % 2 === 0 ? size * (0.78 + ((i * 7) % 5) * 0.12) : size * 0.22;
         const ang = (i * Math.PI) / spikes;
         const px = Math.cos(ang) * rad;
         const py = Math.sin(ang) * rad;
@@ -351,278 +590,6 @@
       ctx.closePath();
       ctx.fill();
       ctx.restore();
-    }
-
-    _drawPistol(ctx) {
-      const slideBack = this.recoil * 16;
-      this._drawMuzzleFlash(ctx, -138, -156, 46);
-
-      // Gloved hand & forearm
-      ctx.fillStyle = "#22262e";
-      ctx.beginPath();
-      ctx.moveTo(22, 10);
-      ctx.lineTo(95, 10);
-      ctx.lineTo(75, -88);
-      ctx.lineTo(-10, -82);
-      ctx.closePath();
-      ctx.fill();
-
-      // Polymer grip
-      ctx.fillStyle = "#1a1e24";
-      ctx.strokeStyle = "#39424e";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-26, -110);
-      ctx.lineTo(32, -106);
-      ctx.lineTo(55, 8);
-      ctx.lineTo(-8, 8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Trigger guard
-      ctx.strokeStyle = "#2a313b";
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(-24, -108);
-      ctx.lineTo(-56, -102);
-      ctx.lineTo(-48, -78);
-      ctx.lineTo(-16, -80);
-      ctx.stroke();
-
-      // Lower frame / picatinny rail
-      ctx.fillStyle = "#262c34";
-      ctx.beginPath();
-      ctx.moveTo(-125, -134);
-      ctx.lineTo(32, -118);
-      ctx.lineTo(30, -100);
-      ctx.lineTo(-120, -118);
-      ctx.closePath();
-      ctx.fill();
-
-      // Upper matte-steel slide (kicks back with recoil)
-      ctx.save();
-      ctx.translate(slideBack * 0.85, slideBack * 0.14);
-      const slideGrad = ctx.createLinearGradient(-130, -175, -120, -128);
-      slideGrad.addColorStop(0, "#636e7b");
-      slideGrad.addColorStop(0.35, "#3a414a");
-      slideGrad.addColorStop(1, "#1e2228");
-      ctx.fillStyle = slideGrad;
-      ctx.strokeStyle = "#111418";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-132, -166);
-      ctx.lineTo(36, -148);
-      ctx.lineTo(34, -116);
-      ctx.lineTo(-128, -134);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Ejection port
-      ctx.fillStyle = "#101317";
-      ctx.fillRect(-52, -158, 34, 13);
-
-      // Rear serrations
-      ctx.strokeStyle = "rgba(255,255,255,0.18)";
-      ctx.lineWidth = 2;
-      for (let i = 0; i < 6; i++) {
-        ctx.beginPath();
-        ctx.moveTo(4 + i * 5, -146);
-        ctx.lineTo(2 + i * 5, -123);
-        ctx.stroke();
-      }
-
-      // Iron sights with tritium dots
-      ctx.fillStyle = "#15181d";
-      ctx.fillRect(-130, -174, 8, 9);
-      ctx.fillRect(24, -156, 10, 9);
-      ctx.fillStyle = "#39ff88";
-      ctx.beginPath();
-      ctx.arc(-126, -170, 2, 0, Math.PI * 2);
-      ctx.arc(29, -152, 2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    _drawRifle(ctx) {
-      this._drawMuzzleFlash(ctx, -238, -172, 56);
-
-      // Stock / shoulder support
-      ctx.fillStyle = "#1f242b";
-      ctx.beginPath();
-      ctx.moveTo(30, -90);
-      ctx.lineTo(135, -60);
-      ctx.lineTo(135, 10);
-      ctx.lineTo(15, 10);
-      ctx.closePath();
-      ctx.fill();
-
-      // Curved 30-rd magazine
-      ctx.fillStyle = "#252a32";
-      ctx.strokeStyle = "#121519";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-64, -96);
-      ctx.lineTo(-32, -92);
-      ctx.lineTo(-42, -16);
-      ctx.lineTo(-76, -24);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Barrel & flash hider
-      ctx.fillStyle = "#2c333c";
-      ctx.beginPath();
-      ctx.moveTo(-234, -178);
-      ctx.lineTo(-140, -164);
-      ctx.lineTo(-140, -150);
-      ctx.lineTo(-234, -164);
-      ctx.closePath();
-      ctx.fill();
-      // Muzzle brake slots
-      ctx.fillStyle = "#111519";
-      ctx.fillRect(-238, -180, 14, 17);
-
-      // Quad-rail handguard
-      const railGrad = ctx.createLinearGradient(-160, -175, -160, -135);
-      railGrad.addColorStop(0, "#4e5866");
-      railGrad.addColorStop(0.5, "#2b313a");
-      railGrad.addColorStop(1, "#181c22");
-      ctx.fillStyle = railGrad;
-      ctx.strokeStyle = "#111418";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-168, -172);
-      ctx.lineTo(-56, -154);
-      ctx.lineTo(-58, -120);
-      ctx.lineTo(-166, -140);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Vent holes on handguard
-      ctx.fillStyle = "#13171c";
-      for (let i = 0; i < 4; i++) {
-        ctx.beginPath();
-        ctx.ellipse(-148 + i * 24, -150 + i * 3.5, 6, 3.5, 0.15, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Upper & lower receiver
-      ctx.fillStyle = "#323944";
-      ctx.beginPath();
-      ctx.moveTo(-66, -156);
-      ctx.lineTo(54, -138);
-      ctx.lineTo(50, -86);
-      ctx.lineTo(-68, -104);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Red-dot holo optic on top rail
-      ctx.fillStyle = "#1d2229";
-      ctx.fillRect(-38, -184, 54, 30);
-      ctx.strokeStyle = "#4c5664";
-      ctx.strokeRect(-38, -184, 54, 30);
-      ctx.fillStyle = "rgba(0, 210, 255, 0.25)";
-      ctx.fillRect(-30, -178, 38, 18);
-      ctx.fillStyle = "#ff3b3b";
-      ctx.beginPath();
-      ctx.arc(-11, -169, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Grip
-      ctx.fillStyle = "#1a1e24";
-      ctx.beginPath();
-      ctx.moveTo(4, -92);
-      ctx.lineTo(36, -86);
-      ctx.lineTo(58, 10);
-      ctx.lineTo(18, 10);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    _drawShotgun(ctx) {
-      const pumpOffset = Math.sin(this.pumpProgress * Math.PI) * 28;
-      this._drawMuzzleFlash(ctx, -242, -176, 72);
-
-      // Stock
-      ctx.fillStyle = "#2b2520";
-      ctx.beginPath();
-      ctx.moveTo(22, -105);
-      ctx.lineTo(138, -56);
-      ctx.lineTo(138, 12);
-      ctx.lineTo(6, 12);
-      ctx.closePath();
-      ctx.fill();
-
-      // Heavy ventilated barrel
-      const barGrad = ctx.createLinearGradient(-230, -188, -230, -160);
-      barGrad.addColorStop(0, "#6e7782");
-      barGrad.addColorStop(0.5, "#3a4048");
-      barGrad.addColorStop(1, "#1b1f24");
-      ctx.fillStyle = barGrad;
-      ctx.beginPath();
-      ctx.moveTo(-240, -184);
-      ctx.lineTo(-42, -152);
-      ctx.lineTo(-44, -132);
-      ctx.lineTo(-240, -164);
-      ctx.closePath();
-      ctx.fill();
-
-      // Under-barrel tube magazine
-      ctx.fillStyle = "#252a30";
-      ctx.beginPath();
-      ctx.moveTo(-222, -162);
-      ctx.lineTo(-44, -132);
-      ctx.lineTo(-46, -118);
-      ctx.lineTo(-222, -148);
-      ctx.closePath();
-      ctx.fill();
-
-      // Ribbed pump forend (animates back and forth after shot)
-      ctx.save();
-      ctx.translate(pumpOffset, pumpOffset * 0.16);
-      ctx.fillStyle = "#3b2c20";
-      ctx.strokeStyle = "#18110c";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-175, -156);
-      ctx.lineTo(-96, -142);
-      ctx.lineTo(-98, -112);
-      ctx.lineTo(-177, -126);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Pump grip ribs
-      ctx.strokeStyle = "rgba(0,0,0,0.45)";
-      for (let i = 0; i < 6; i++) {
-        ctx.beginPath();
-        ctx.moveTo(-166 + i * 12, -152 + i * 2);
-        ctx.lineTo(-168 + i * 12, -126 + i * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // Receiver
-      ctx.fillStyle = "#2d333b";
-      ctx.strokeStyle = "#121519";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-54, -156);
-      ctx.lineTo(44, -136);
-      ctx.lineTo(38, -88);
-      ctx.lineTo(-56, -108);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Brass bead front sight
-      ctx.fillStyle = "#ff5533";
-      ctx.beginPath();
-      ctx.arc(-235, -186, 3.2, 0, Math.PI * 2);
-      ctx.fill();
     }
   }
 
