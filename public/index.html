@@ -83,6 +83,16 @@
       <div id="hitmarker" class="hitmarker"></div>
     </div>
 
+    <!-- Left-thumb AIM / ADS toggle -->
+    <button id="btn-ads" class="tac-btn btn-ads" type="button" title="Aim Down Sights (Shift / E / right-click)" aria-pressed="false">
+      <svg viewBox="0 0 32 32" class="ads-ico" aria-hidden="true">
+        <circle cx="16" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="2.2"/>
+        <path d="M16 2v5M16 25v5M2 16h5M25 16h5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        <circle cx="16" cy="16" r="2" fill="currentColor"/>
+      </svg>
+      <span class="ads-label">AIM</span>
+    </button>
+
     <!-- Bottom-Left Weapon Switcher (SVG silhouettes, no numbers) -->
     <div class="weapon-bar" role="group" aria-label="Weapons">
       <button class="w-btn active" data-weapon="pistol" type="button" title="9mm Tactical Pistol">

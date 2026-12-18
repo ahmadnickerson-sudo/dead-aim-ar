@@ -1064,3 +1064,26 @@ input[type="text"]:focus {
   object-fit: contain;
   filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.65));
 }
+
+/* Left-thumb AIM / ADS button */
+.btn-ads {
+  position: absolute;
+  left: max(56px, calc(env(safe-area-inset-left) + 52px));
+  bottom: max(78px, calc(env(safe-area-inset-bottom) + 74px));
+  width: 58px;
+  height: 58px;
+  pointer-events: auto;
+  gap: 1px;
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+  z-index: 11;
+}
+.btn-ads .ads-ico { width: 24px; height: 24px; }
+.btn-ads .ads-label { font-size: 9px; font-weight: 900; letter-spacing: 0.1em; }
+.btn-ads.active {
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.55), rgba(8, 15, 28, 0.9));
+  border-color: #fbbf24;
+  color: #fef3c7;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.55);
+}
+#camera-video { transition: transform 0.14s ease-out; transform-origin: 50% 50%; }

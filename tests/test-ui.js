@@ -109,6 +109,50 @@ async function run() {
     // Wait for detonation (1.5s fuse)
     await page.waitForTimeout(1150);
 
+    // ===== AIM DOWN SIGHTS on all 3 weapons =====
+    const adsShots = { rifle: "05-ads-rifle.png", pistol: "06-ads-pistol.png", shotgun: "07-ads-shotgun.png" };
+    for (const wpn of ["rifle", "pistol", "shotgun"]) {
+      await page.click('.weapon-bar .w-btn[data-weapon="' + wpn + '"]');
+      await page.waitForTimeout(120);
+      await page.click("#btn-ads");
+      await page.waitForTimeout(450);
+      st = await page.evaluate(() => window.__DEADAIM__.getState());
+      assert.strictEqual(st.adsOn, true, wpn + ": ADS should be on after tapping AIM");
+      assert.ok(st.adsProgress > 0.98, wpn + ": adsProgress should reach 1 (got " + st.adsProgress + ")");
+      await page.screenshot({ path: path.join(__dirname, "..", "shots", adsShots[wpn]) });
+      const before = st.ammo.mag;
+      await page.dispatchEvent("#btn-fire", "pointerdown");
+      await page.waitForTimeout(40);
+      await page.dispatchEvent("#btn-fire", "pointerup");
+      st = await page.evaluate(() => window.__DEADAIM__.getState());
+      assert.ok(st.ammo.mag < before || before === 0, wpn + ": firing in ADS should consume ammo");
+      assert.strictEqual(st.adsOn, true, wpn + ": firing should keep ADS");
+      // Reload drops out of ADS
+      if (wpn === "rifle") {
+        await page.click("#btn-reload");
+        await page.waitForTimeout(300);
+        st = await page.evaluate(() => window.__DEADAIM__.getState());
+        assert.strictEqual(st.adsOn, false, "Reload should exit ADS");
+        await page.waitForTimeout(1700);
+      } else {
+        await page.click("#btn-ads");
+        await page.waitForTimeout(300);
+        st = await page.evaluate(() => window.__DEADAIM__.getState());
+        assert.strictEqual(st.adsOn, false, wpn + ": second AIM tap should leave ADS");
+        assert.ok(st.adsProgress < 0.02, wpn + ": adsProgress should return to 0");
+      }
+    }
+    // Keyboard Shift toggles ADS on desktop
+    await page.keyboard.press("Shift");
+    await page.waitForTimeout(250);
+    st = await page.evaluate(() => window.__DEADAIM__.getState());
+    assert.strictEqual(st.adsOn, true, "Shift should toggle ADS on");
+    await page.keyboard.press("KeyE");
+    await page.waitForTimeout(250);
+    st = await page.evaluate(() => window.__DEADAIM__.getState());
+    assert.strictEqual(st.adsOn, false, "E should toggle ADS off");
+    console.log("[UI TEST] ADS toggle, sights view & ADS firing on all 3 weapons OK");
+
     // Verify zero console/page errors
     assert.strictEqual(consoleErrors.length, 0, "Console errors: " + consoleErrors.join("; "));
     assert.strictEqual(pageErrors.length, 0, "Page errors: " + pageErrors.join("; "));

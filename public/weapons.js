@@ -20,6 +20,10 @@
       offsetY: 0.99,
       muzzleNorm: [0.06, 0.14],
       ejectNorm: [0.36, 0.18],
+      adsAsset: "/assets/gun-pistol-ads.png",
+      adsSight: [0.5, 248 / 720],
+      adsZoom: 1.2,
+      adsSpreadMul: 0.55,
     },
     rifle: {
       id: "rifle",
@@ -39,6 +43,11 @@
       offsetY: 1.01,
       muzzleNorm: [0.03, 0.24],
       ejectNorm: [0.58, 0.52],
+      adsAsset: "/assets/gun-rifle-ads.png",
+      adsSight: [0.5, 198 / 720],
+      adsZoom: 1.35,
+      adsSpreadMul: 0.5,
+      adsWindow: [487 / 1280, 37 / 720, 793 / 1280, 359 / 720],
     },
     shotgun: {
       id: "shotgun",
@@ -60,6 +69,10 @@
       offsetY: 1.01,
       muzzleNorm: [0.04, 0.09],
       ejectNorm: [0.54, 0.45],
+      adsAsset: "/assets/gun-shotgun-ads.png",
+      adsSight: [0.5, 193 / 720],
+      adsZoom: 1.2,
+      adsSpreadMul: 0.68,
     },
   };
 
@@ -77,7 +90,11 @@
         rifle: loadImg(WEAPONS.rifle.asset),
         shotgun: loadImg(WEAPONS.shotgun.asset),
         grenade: loadImg("/assets/grenade.png"),
+        pistolAds: loadImg(WEAPONS.pistol.adsAsset),
+        rifleAds: loadImg(WEAPONS.rifle.adsAsset),
+        shotgunAds: loadImg(WEAPONS.shotgun.adsAsset),
       };
+      this.adsKick = 0;
 
       this.recoil = 0;
       this.muzzleFlash = 0;
@@ -110,7 +127,9 @@
       return { x, y, w: drawW, h: drawH, spec, img };
     }
 
-    triggerFire(weaponId, width, height) {
+    triggerFire(weaponId, width, height, adsAmount) {
+      const ads = Math.max(0, Math.min(1, adsAmount || 0));
+      this.adsKick = Math.min(1.4, this.adsKick + (weaponId === "shotgun" ? 1.3 : 1.0));
       const spec = WEAPONS[weaponId] || WEAPONS.pistol;
       this.recoil = Math.min(1.6, this.recoil + spec.recoilKick);
       this.muzzleFlash = 1.0;
@@ -126,10 +145,17 @@
       }
 
       const box = this._getWeaponBox(weaponId, width, height);
-      const mx = box.x + box.w * spec.muzzleNorm[0];
-      const my = box.y + box.h * spec.muzzleNorm[1];
-      const ex = box.x + box.w * spec.ejectNorm[0];
-      const ey = box.y + box.h * spec.ejectNorm[1];
+      let mx = box.x + box.w * spec.muzzleNorm[0];
+      let my = box.y + box.h * spec.muzzleNorm[1];
+      let ex = box.x + box.w * spec.ejectNorm[0];
+      let ey = box.y + box.h * spec.ejectNorm[1];
+      if (ads > 0.5) {
+        const lay = this._getAdsLayout(weaponId, width, height);
+        mx = width * 0.5;
+        my = height * 0.5 + (weaponId === "rifle" ? 10 : weaponId === "shotgun" ? 26 : 30) * (lay.s / 0.6);
+        ex = width * 0.5 + width * 0.2;
+        ey = height * 0.72;
+      }
 
       // Bullet tracer(s) from barrel tip toward center crosshair
       const tracerCount = weaponId === "shotgun" ? 5 : 1;
@@ -171,6 +197,125 @@
         isShotgun: weaponId === "shotgun",
         life: 0.75,
       });
+    }
+
+    // Placement of the straight-on ADS sprite so its sight point lands on screen center
+    _getAdsLayout(weaponId, width, height) {
+      const spec = WEAPONS[weaponId] || WEAPONS.pistol;
+      const img = this.sprites[weaponId + "Ads"];
+      const iw = img && img.naturalWidth > 0 ? img.naturalWidth : 1280;
+      const ih = img && img.naturalHeight > 0 ? img.naturalHeight : 720;
+      const s = Math.max(height / ih, width / iw) * 1.12;
+      const dw = iw * s;
+      const dh = ih * s;
+      const x = width * 0.5 - spec.adsSight[0] * dw;
+      const y = height * 0.5 - spec.adsSight[1] * dh;
+      return { x, y, w: dw, h: dh, s, img, spec };
+    }
+
+    drawAdsVignette(ctx, width, height, ads) {
+      if (ads <= 0.01) return;
+      ctx.save();
+      const r0 = Math.min(width, height) * 0.42;
+      const r1 = Math.hypot(width, height) * 0.55;
+      const g = ctx.createRadialGradient(width / 2, height / 2, r0, width / 2, height / 2, r1);
+      g.addColorStop(0, "rgba(2, 6, 14, 0)");
+      g.addColorStop(0.7, "rgba(2, 6, 14, " + (0.32 * ads) + ")");
+      g.addColorStop(1, "rgba(0, 0, 0, " + (0.72 * ads) + ")");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+
+    _drawAdsSightReticle(ctx, weaponId, width, height, alpha, lay) {
+      if (alpha <= 0.01) return;
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+      const k = lay.s / 0.6;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (weaponId === "rifle") {
+        const ring = 17 * k;
+        ctx.shadowColor = "rgba(255, 40, 40, 0.9)";
+        ctx.shadowBlur = 7;
+        ctx.strokeStyle = "rgba(255, 48, 48, 0.92)";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ring, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = "#ff2a2a";
+        ctx.beginPath();
+        ctx.arc(cx, cy, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (weaponId === "pistol") {
+        ctx.shadowColor = "rgba(90, 255, 170, 0.95)";
+        ctx.shadowBlur = 6;
+        ctx.fillStyle = "#6dffb0";
+        const dot = (x, y, r) => {
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        };
+        dot(cx, cy + 7 * k, 2.6 * k);
+        dot(cx - 21 * k, cy + 5 * k, 2.3 * k);
+        dot(cx + 21 * k, cy + 5 * k, 2.3 * k);
+      } else {
+        ctx.shadowColor = "rgba(255, 60, 40, 0.95)";
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = "#ff3b2f";
+        ctx.beginPath();
+        ctx.arc(cx, cy, 3.2 * k, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    drawAdsWeapon(ctx, weaponId, width, height, now, ads) {
+      if (ads <= 0.001) return;
+      const lay = this._getAdsLayout(weaponId, width, height);
+      const e = ads * ads * (3 - 2 * ads);
+      const swayX = Math.sin(now * 0.0019) * 1.6 * e;
+      const swayY = Math.cos(now * 0.0037) * 1.2 * e;
+      const kick = this.adsKick;
+      const rise = (1 - e) * height * 0.42;
+      const recoilUp = kick * (weaponId === "shotgun" ? 16 : 9);
+      const recoilScale = 1 + kick * 0.035;
+
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, ads * 1.35);
+      ctx.translate(width * 0.5 + swayX, height * 0.5 + swayY + rise - recoilUp * 0.35);
+      ctx.scale(recoilScale, recoilScale);
+      ctx.translate(-width * 0.5, -height * 0.5 + recoilUp);
+      ctx.rotate(kick * (weaponId === "shotgun" ? -0.012 : -0.006));
+
+      const img = lay.img;
+      if (img && img.complete && img.naturalWidth > 0) {
+        if (weaponId === "rifle" && lay.spec.adsWindow) {
+          const [wx0, wy0, wx1, wy1] = lay.spec.adsWindow;
+          ctx.save();
+          ctx.fillStyle = "rgba(120, 210, 255, 0.11)";
+          const gx = lay.x + wx0 * lay.w;
+          const gy = lay.y + wy0 * lay.h;
+          const gw = (wx1 - wx0) * lay.w;
+          const gh = (wy1 - wy0) * lay.h;
+          ctx.beginPath();
+          ctx.roundRect(gx, gy, gw, gh, 10 * lay.s);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.drawImage(img, lay.x, lay.y, lay.w, lay.h);
+      } else {
+        ctx.fillStyle = "rgba(20, 26, 36, 0.9)";
+        ctx.fillRect(width * 0.42, height * 0.55, width * 0.16, height * 0.45);
+      }
+
+      if (this.muzzleFlash > 0.04) {
+        const my = height * 0.5 + (weaponId === "rifle" ? 10 : weaponId === "shotgun" ? -2 : 4) * (lay.s / 0.6);
+        this._drawMuzzleFlash(ctx, width * 0.5, my, (weaponId === "shotgun" ? 30 : 22) * (lay.s / 0.6));
+      }
+      ctx.restore();
+
+      this._drawAdsSightReticle(ctx, weaponId, width, height, Math.max(0, (ads - 0.55) / 0.45), lay);
     }
 
     addDamageNumber(x, y, text, isKill) {
@@ -228,6 +373,7 @@
 
     update(dt, now) {
       this.recoil = Math.max(0, this.recoil - dt * 6.8);
+      this.adsKick = Math.max(0, this.adsKick - dt * 7.5);
       this.muzzleFlash = Math.max(0, this.muzzleFlash - dt * 15);
       this.pumpProgress = Math.max(0, this.pumpProgress - dt * 2.2);
 
@@ -495,7 +641,9 @@
       }
     }
 
-    drawWeapon(ctx, weaponId, width, height, now) {
+    drawWeapon(ctx, weaponId, width, height, now, ads) {
+      const a = Math.max(0, Math.min(1, ads || 0));
+      if (a >= 0.999) return;
       const swayX = Math.sin(now * 0.0021) * 5;
       const swayY = Math.cos(now * 0.0042) * 3.5;
 
@@ -518,6 +666,10 @@
       const pivotY = y + h * 0.85;
 
       ctx.save();
+      if (a > 0) {
+        ctx.globalAlpha = 1 - a;
+        ctx.translate(a * width * 0.06, a * height * 0.3);
+      }
       ctx.translate(pivotX + swayX + recoilX, pivotY + swayY + recoilY + reloadDip);
       ctx.rotate(recoilRot + reloadTilt);
       ctx.translate(-pivotX, -pivotY);

@@ -55,6 +55,10 @@
     soloTimerInterval: null,
 
     portraitDismissed: false,
+
+    // Aim Down Sights
+    adsOn: false,
+    adsProgress: 0,
   };
 
   const weaponRenderer = new window.WeaponRenderer();
@@ -243,6 +247,7 @@
     state.respawnAt = null;
     state.firingHeld = false;
     cancelReload();
+    exitAds();
     selectWeapon("pistol", true);
     updateHealthUI();
     updateAmmoUI();
@@ -284,6 +289,7 @@
       return;
     }
 
+    exitAds();
     window.SoundEngine.playReload();
     weaponRenderer.startReload(spec.reloadMs);
     updateAmmoUI();
@@ -328,13 +334,15 @@
     else if (state.weapon === "rifle") window.SoundEngine.playRifle();
     else window.SoundEngine.playShotgun();
 
-    weaponRenderer.triggerFire(state.weapon, window.innerWidth, window.innerHeight);
+    weaponRenderer.triggerFire(state.weapon, window.innerWidth, window.innerHeight, state.adsProgress);
     flashReticleBloom();
 
     // Hit detection at center crosshair
     const cx = window.innerWidth * 0.5;
     const cy = window.innerHeight * 0.5;
-    const target = arEngine.findTargetInCrosshair(cx, cy, spec.spreadRadiusPx);
+    const adsBlend = state.adsProgress;
+    const spread = spec.spreadRadiusPx * (1 - (1 - (spec.adsSpreadMul || 0.6)) * adsBlend);
+    const target = arEngine.findTargetInCrosshair(cx, cy, spread);
 
     if (state.isSolo) {
       state.soloShots += 1;
@@ -413,6 +421,7 @@
       showToast("No grenades left (refills on respawn)");
       return;
     }
+    exitAds();
     state.grenades -= 1;
     updateAmmoUI();
     window.SoundEngine.playGrenadeThrow();
@@ -468,6 +477,47 @@
       return true;
     });
   }
+
+  // ===== AIM DOWN SIGHTS =====
+  function setAds(on) {
+    if (on && (state.screen !== "playing" || !state.alive || weaponRenderer.isReloading)) on = false;
+    state.adsOn = Boolean(on);
+    const b = $("btn-ads");
+    b.classList.toggle("active", state.adsOn);
+    b.setAttribute("aria-pressed", state.adsOn ? "true" : "false");
+  }
+  function toggleAds() {
+    setAds(!state.adsOn);
+  }
+  function exitAds() {
+    if (state.adsOn) setAds(false);
+  }
+  function adsZoom() {
+    const spec = window.WEAPONS[state.weapon] || window.WEAPONS.pistol;
+    const e = state.adsProgress * state.adsProgress * (3 - 2 * state.adsProgress);
+    return 1 + ((spec.adsZoom || 1.2) - 1) * e;
+  }
+
+  $("btn-ads").addEventListener("click", (e) => {
+    e.preventDefault();
+    toggleAds();
+  });
+  // Desktop: right-click toggles ADS (hold also works: press to aim, release to leave if held > 250ms)
+  let rmbDownAt = 0;
+  window.addEventListener("contextmenu", (e) => {
+    if (state.screen === "playing") e.preventDefault();
+  });
+  window.addEventListener("mousedown", (e) => {
+    if (e.button !== 2 || state.screen !== "playing") return;
+    e.preventDefault();
+    rmbDownAt = performance.now();
+    if (!state.adsOn) setAds(true);
+    else setAds(false);
+  });
+  window.addEventListener("mouseup", (e) => {
+    if (e.button !== 2) return;
+    if (state.adsOn && performance.now() - rmbDownAt > 250) setAds(false);
+  });
 
   // ===== SOLO PRACTICE MODE =====
   async function startSoloPractice() {
@@ -972,6 +1022,7 @@
     else if (e.key === "2") selectWeapon("rifle");
     else if (e.key === "3") selectWeapon("shotgun");
     else if (e.key === "r" || e.key === "R") startReload();
+    else if ((e.key === "Shift" || e.key === "e" || e.key === "E") && !e.repeat) toggleAds();
     else if (e.key === "g" || e.key === "G") throwGrenade();
     else if (e.key === "m" || e.key === "M") {
       window.SoundEngine.toggleMute();
@@ -1002,6 +1053,24 @@
       $("respawn-sec").textContent = String(rem);
     }
 
+    // ADS progress ~140ms with smooth easing
+    if (state.adsOn && (state.screen !== "playing" || !state.alive || weaponRenderer.isReloading)) exitAds();
+    const adsTarget = state.adsOn ? 1 : 0;
+    const adsStep = dt / 0.14;
+    if (state.adsProgress < adsTarget) state.adsProgress = Math.min(adsTarget, state.adsProgress + adsStep);
+    else if (state.adsProgress > adsTarget) state.adsProgress = Math.max(adsTarget, state.adsProgress - adsStep);
+    const ads = state.screen === "playing" ? state.adsProgress : 0;
+    const zoom = adsZoom();
+
+    const vid = videoEl;
+    const vidScale = arEngine.cameraMode === "camera" ? zoom : 1;
+    if (vid.dataset.zoom !== vidScale.toFixed(3)) {
+      vid.dataset.zoom = vidScale.toFixed(3);
+      vid.style.transform = vidScale === 1 ? "" : "scale(" + vidScale.toFixed(3) + ")";
+    }
+    const ret = $("reticle");
+    ret.style.opacity = String(Math.max(0, 1 - ads * 1.25));
+
     weaponRenderer.update(dt, now);
     arEngine.update(dt, now, w, h);
 
@@ -1011,15 +1080,27 @@
     ctx.save();
     ctx.translate(shake.x, shake.y);
 
+    // Optical zoom on the world (arena + targets); weapons are drawn unzoomed
+    ctx.save();
+    if (zoom !== 1) {
+      ctx.translate(w / 2, h / 2);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-w / 2, -h / 2);
+    }
     if (arEngine.cameraMode !== "camera") {
       arEngine.drawSimulatedArena(ctx, w, h, now);
     }
-
     if (state.screen === "playing") {
       const opponents = state.isSolo ? [] : getAliveOpponents();
       arEngine.drawTargetsAndMarkers(ctx, w, h, opponents, now);
+    }
+    ctx.restore();
+
+    if (state.screen === "playing") {
+      weaponRenderer.drawAdsVignette(ctx, w, h, ads);
       weaponRenderer.drawEffects(ctx, w, h);
-      weaponRenderer.drawWeapon(ctx, state.weapon, w, h, now);
+      weaponRenderer.drawWeapon(ctx, state.weapon, w, h, now, ads);
+      weaponRenderer.drawAdsWeapon(ctx, state.weapon, w, h, now, ads);
     }
 
     ctx.restore();
@@ -1038,6 +1119,8 @@
       hp: state.hp,
       soloKills: state.soloKills,
       practiceTargetCount: arEngine.practiceTargets.length,
+      adsOn: state.adsOn,
+      adsProgress: Number(state.adsProgress.toFixed(3)),
     }),
   };
 })();
