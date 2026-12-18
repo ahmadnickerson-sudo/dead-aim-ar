@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#07111e" />
+  <title>DEAD AIM AR — Tactical Camera Shooter</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- Live Rear Camera Feed -->
+  <video id="camera-video" playsinline muted autoplay></video>
+
+  <!-- Main AR + Weapon + Effects Canvas -->
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Red Damage Vignette -->
+  <div id="damage-vignette" class="damage-vignette"></div>
+
+  <!-- Portrait Gentle Rotate Prompt (Non-blocking) -->
+  <div id="portrait-banner" class="portrait-banner hidden">
+    <span>Rotate phone sideways for best landscape AR view</span>
+    <button id="dismiss-portrait" type="button" aria-label="Dismiss">✕</button>
+  </div>
+
+  <!-- IN-GAME HUD -->
+  <div id="hud" class="hud hidden">
+    <!-- Top Compact Bar -->
+    <header class="hud-top">
+      <div class="hud-top-left">
+        <button id="hud-room-pill" class="pill pill-code" type="button" title="Copy Invite Link">
+          <span class="dot-live"></span>
+          <span id="hud-room-label">SOLO</span>
+        </button>
+        <div id="hud-ai-badge" class="pill pill-status">ARENA • AI</div>
+      </div>
+
+      <div class="hud-top-center">
+        <div class="score-box">
+          <span class="score-label" id="hud-score-label">KILLS</span>
+          <span class="score-val" id="hud-score-val">0 / 10</span>
+        </div>
+        <div class="timer-box" id="hud-timer">03:00</div>
+      </div>
+
+      <div class="hud-top-right">
+        <button id="btn-mute" class="icon-btn" type="button" title="Toggle Sound">🔊</button>
+        <button id="btn-menu" class="icon-btn" type="button" title="Back to Menu">☰</button>
+      </div>
+    </header>
+
+    <!-- Kill Feed -->
+    <div id="kill-feed" class="kill-feed"></div>
+
+    <!-- Left Vertical Health Meter (like the reel) -->
+    <aside class="health-rail" aria-label="Health">
+      <div class="health-icon">+</div>
+      <div class="health-segments" id="health-segments">
+        <div class="h-seg"></div>
+        <div class="h-seg"></div>
+        <div class="h-seg"></div>
+        <div class="h-seg"></div>
+        <div class="h-seg"></div>
+        <div class="h-seg"></div>
+        <div class="h-seg"></div>
+        <div class="h-seg"></div>
+        <div class="h-seg"></div>
+        <div class="h-seg"></div>
+      </div>
+      <div class="health-num" id="hud-hp-num">100</div>
+    </aside>
+
+    <!-- Center Dynamic Reticle + Hitmarker -->
+    <div id="reticle" class="reticle reticle-pistol">
+      <div class="ret-line ret-t"></div>
+      <div class="ret-line ret-b"></div>
+      <div class="ret-line ret-l"></div>
+      <div class="ret-line ret-r"></div>
+      <div class="ret-dot"></div>
+      <div class="ret-circle"></div>
+      <div id="hitmarker" class="hitmarker"></div>
+    </div>
+
+    <!-- Bottom-Left Weapon Switcher (SVG silhouettes, no numbers) -->
+    <div class="weapon-bar" role="group" aria-label="Weapons">
+      <button class="w-btn active" data-weapon="pistol" type="button" title="9mm Tactical Pistol">
+        <svg viewBox="0 0 64 32" class="w-svg" aria-hidden="true">
+          <path d="M8 9h38v7H34l-3 12h-9l2-12H8z M46 11h5v3h-5z M18 16h11v4h-8z" fill="currentColor"/>
+        </svg>
+        <span class="w-name">9MM</span>
+      </button>
+      <button class="w-btn" data-weapon="rifle" type="button" title="M4 Carbine">
+        <svg viewBox="0 0 76 32" class="w-svg" aria-hidden="true">
+          <path d="M4 12h16v2h6v-4h16v3h10v2h18v3H52v3H42l-2 8h-6l2-8h-8l-3 9h-6l2-9h-7v-3H4z M29 7h10v3H29z" fill="currentColor"/>
+        </svg>
+        <span class="w-name">M4</span>
+      </button>
+      <button class="w-btn" data-weapon="shotgun" type="button" title="12-Gauge Pump Shotgun">
+        <svg viewBox="0 0 76 32" class="w-svg" aria-hidden="true">
+          <path d="M4 14l14-2h52v3H48v3H30l-3 7h-8l2-6-17 3z M32 16h18v4H32z" fill="currentColor"/>
+        </svg>
+        <span class="w-name">12G</span>
+      </button>
+    </div>
+
+    <!-- Right-Side Tactical Controls -->
+    <div class="right-controls">
+      <div class="ammo-cluster">
+        <div class="ammo-readout">
+          <span id="hud-ammo-mag" class="ammo-mag">12</span>
+          <span class="ammo-sep">/</span>
+          <span id="hud-ammo-res" class="ammo-res">∞</span>
+        </div>
+        <div id="reload-status" class="reload-status hidden">RELOADING...</div>
+      </div>
+
+      <div class="action-buttons">
+        <button id="btn-reload" class="tac-btn btn-reload" type="button" title="Reload (R)">
+          <svg viewBox="0 0 24 24" class="btn-ico" aria-hidden="true">
+            <path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" fill="currentColor"/>
+          </svg>
+          <span>RLD</span>
+        </button>
+
+        <button id="btn-grenade" class="tac-btn btn-grenade" type="button" title="Frag Grenade (G)">
+          <svg viewBox="0 0 24 24" class="btn-ico" aria-hidden="true">
+            <path d="M14 2h-4v2h1v1.2C8.1 5.7 6 8.3 6 11.5c0 4.1 2.7 7.5 6 7.5s6-3.4 6-7.5c0-3.2-2.1-5.8-5-6.3V4h1V2zm-5 8h6v2H9v-2zm0 4h6v2H9v-2z" fill="currentColor"/>
+          </svg>
+          <span id="hud-grenade-count" class="badge-count">2</span>
+        </button>
+
+        <button id="btn-fire" class="tac-btn btn-fire" type="button" title="Fire (Space)">
+          <svg viewBox="0 0 32 32" class="fire-ico" aria-hidden="true">
+            <circle cx="16" cy="16" r="10" fill="none" stroke="currentColor" stroke-width="2.5"/>
+            <path d="M16 2v6M16 24v6M2 16h6M24 16h6" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+            <circle cx="16" cy="16" r="2.5" fill="currentColor"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Respawn Overlay -->
+    <div id="respawn-overlay" class="respawn-overlay hidden">
+      <div class="respawn-card">
+        <div class="respawn-title">ELIMINATED</div>
+        <div id="respawn-by" class="respawn-sub">By Opponent</div>
+        <div class="respawn-timer">Respawning in <span id="respawn-sec">3</span>s</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOBBY & MAIN MENU OVERLAY -->
+  <div id="lobby-overlay" class="overlay">
+    <div class="lobby-shell">
+      <div class="lobby-brand">
+        <div class="brand-badge">AR CAMERA TACTICAL</div>
+        <h1 class="brand-title">DEAD AIM <span>AR</span></h1>
+        <p class="brand-sub">Hold phone sideways • Aim real camera • Regular guns &amp; frags</p>
+      </div>
+
+      <!-- Home View (before entering a room) -->
+      <div id="lobby-home" class="lobby-grid">
+        <div class="panel">
+          <div class="field-row">
+            <label for="input-name">CALLSIGN</label>
+            <input id="input-name" type="text" maxlength="16" placeholder="Operator" value="Player 1" />
+          </div>
+
+          <div class="field-row">
+            <label>YOUR SHIRT COLOR <small>(for 3+ player camera targeting)</small></label>
+            <div id="color-picker" class="color-picker">
+              <button type="button" class="swatch active" data-color="red" style="--sw:#ef4444" title="Red"></button>
+              <button type="button" class="swatch" data-color="blue" style="--sw:#3b82f6" title="Blue"></button>
+              <button type="button" class="swatch" data-color="green" style="--sw:#22c55e" title="Green"></button>
+              <button type="button" class="swatch" data-color="yellow" style="--sw:#eab308" title="Yellow"></button>
+              <button type="button" class="swatch" data-color="black" style="--sw:#1f2937" title="Black"></button>
+              <button type="button" class="swatch" data-color="white" style="--sw:#f8fafc" title="White"></button>
+            </div>
+          </div>
+
+          <button id="btn-solo" class="primary-btn btn-solo" type="button">
+            PLAY SOLO PRACTICE
+            <small>Live camera or simulated arena • Moving AR targets</small>
+          </button>
+        </div>
+
+        <div class="panel">
+          <div class="field-row">
+            <label>MULTIPLAYER MODE</label>
+            <div id="mode-picker" class="mode-picker">
+              <button type="button" class="mode-btn active" data-mode="1v1">1v1</button>
+              <button type="button" class="mode-btn" data-mode="ffa">Free-for-All</button>
+              <button type="button" class="mode-btn" data-mode="tdm">Team DM</button>
+            </div>
+          </div>
+
+          <button id="btn-create-room" class="primary-btn" type="button">CREATE ROOM</button>
+
+          <div class="divider"><span>OR JOIN WITH CODE</span></div>
+
+          <div class="join-row">
+            <input id="input-room-code" type="text" maxlength="6" placeholder="CODE" autocomplete="off" />
+            <button id="btn-join-room" class="secondary-btn" type="button">JOIN</button>
+          </div>
+          <div id="lobby-error" class="error-msg hidden"></div>
+        </div>
+      </div>
+
+      <!-- Active Room Lobby View -->
+      <div id="lobby-room" class="room-view hidden">
+        <div class="room-header">
+          <div>
+            <div class="room-code-label">ROOM CODE</div>
+            <div class="room-code-big" id="room-code-display">----</div>
+          </div>
+          <div class="room-meta">
+            <span id="room-mode-pill" class="meta-pill">1v1</span>
+            <span id="room-limit-pill" class="meta-pill">10 KILLS • 3:00</span>
+          </div>
+          <div class="room-actions-top">
+            <button id="btn-copy-invite" class="secondary-btn" type="button">COPY INVITE LINK</button>
+            <button id="btn-leave-room" class="ghost-btn" type="button">LEAVE</button>
+          </div>
+        </div>
+
+        <div id="room-players" class="player-list"></div>
+
+        <div class="room-footer">
+          <div id="tdm-team-switch" class="team-switch hidden">
+            <button id="btn-team-red" class="team-btn team-red" type="button">RED TEAM</button>
+            <button id="btn-team-blue" class="team-btn team-blue" type="button">BLUE TEAM</button>
+          </div>
+          <div class="room-footer-btns">
+            <button id="btn-ready" class="secondary-btn btn-ready" type="button">READY UP</button>
+            <button id="btn-start-match" class="primary-btn hidden" type="button" disabled>START MATCH</button>
+          </div>
+          <div id="room-status-hint" class="room-hint">Waiting for players to ready up...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BLUE VICTORY / DEFEAT END SCREEN (Reel-inspired) -->
+  <div id="end-overlay" class="overlay end-overlay hidden">
+    <div class="end-card">
+      <div class="end-left">
+        <div id="end-result-badge" class="end-badge">MATCH COMPLETE</div>
+        <h2 id="end-title" class="end-title">VICTORY</h2>
+        <div id="end-weapon-art" class="end-weapon-art"></div>
+        <div class="end-xp-list" id="end-xp-list"></div>
+      </div>
+
+      <div class="end-right">
+        <div class="end-stats-row">
+          <div class="stat-box">
+            <div class="stat-label">KILLS</div>
+            <div class="stat-num" id="end-kills">0</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">DEATHS</div>
+            <div class="stat-num" id="end-deaths">0</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">ACCURACY</div>
+            <div class="stat-num" id="end-accuracy">0%</div>
+          </div>
+        </div>
+
+        <div id="end-scoreboard" class="end-scoreboard"></div>
+
+        <div class="end-buttons">
+          <button id="btn-play-again" class="primary-btn" type="button">PLAY AGAIN</button>
+          <button id="btn-back-lobby" class="secondary-btn" type="button">BACK TO LOBBY</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/audio.js"></script>
+  <script src="/weapons.js"></script>
+  <script src="/ar-engine.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

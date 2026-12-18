@@ -1,0 +1,21 @@
+{
+  "name": "dead-aim-ar",
+  "version": "1.0.0",
+  "description": "Browser-based AR phone-camera multiplayer shooter with real person detection and regular guns.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test:ws": "node tests/test-ws.js",
+    "test:ui": "node tests/test-ui.js",
+    "test": "node tests/test-ws.js && node tests/test-ui.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}
