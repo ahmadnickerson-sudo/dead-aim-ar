@@ -108,6 +108,7 @@
       this.shells = [];
       this.tracers = [];
       this.smoke = [];
+      this.flashSparks = [];
       this.embers = [];
       this.grenades = [];
       this.explosions = [];
@@ -185,6 +186,15 @@
           maxLife: 0.85,
         });
       }
+
+      // Hot sparks flung from the muzzle
+      const sparkN = weaponId === "shotgun" ? 9 : weaponId === "rifle" ? 6 : 4;
+      for (let i = 0; i < sparkN; i++) {
+        const ang = -Math.PI * 0.75 + (Math.random() - 0.5) * 1.6;
+        const sp = 140 + Math.random() * 260;
+        this.flashSparks.push({ x: mx, y: my, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, life: 0.12 + Math.random() * 0.14, maxLife: 0.26 });
+      }
+      if (this.flashSparks.length > 40) this.flashSparks.splice(0, this.flashSparks.length - 40);
 
       // Eject spinning brass shell (or red 12G hull)
       this.shells.push({
@@ -413,6 +423,12 @@
         if (e.life <= 0) this.embers.splice(i, 1);
       }
 
+      for (let i = this.flashSparks.length - 1; i >= 0; i--) {
+        const p = this.flashSparks[i];
+        p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 380 * dt; p.vx *= 0.96;
+        p.life -= dt;
+        if (p.life <= 0) this.flashSparks.splice(i, 1);
+      }
       for (let i = this.shells.length - 1; i >= 0; i--) {
         const s = this.shells[i];
         s.x += s.vx * dt;
@@ -603,6 +619,17 @@
         ctx.fill();
       }
 
+      // Hot muzzle sparks (short glowing streaks)
+      for (const p of this.flashSparks) {
+        const a = Math.max(0, p.life / p.maxLife);
+        ctx.strokeStyle = "rgba(255, " + Math.floor(170 + 70 * a) + ", " + Math.floor(60 + 120 * a) + ", " + a + ")";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x - p.vx * 0.025, p.y - p.vy * 0.025);
+        ctx.stroke();
+      }
+
       // Spinning metallic shell casings
       for (const s of this.shells) {
         ctx.save();
@@ -616,10 +643,17 @@
           ctx.fillStyle = "rgba(255,255,255,0.45)";
           ctx.fillRect(-7, -2.5, 9, 1.5);
         } else {
-          ctx.fillStyle = "#eab308";
+          const cg = ctx.createLinearGradient(0, -2.2, 0, 2.2);
+          cg.addColorStop(0, "#fff3b0");
+          cg.addColorStop(0.35, "#e0b23a");
+          cg.addColorStop(0.7, "#9a6f14");
+          cg.addColorStop(1, "#f6d36b");
+          ctx.fillStyle = cg;
           ctx.fillRect(-6, -2.2, 12, 4.4);
-          ctx.fillStyle = "rgba(255,255,255,0.6)";
-          ctx.fillRect(-5, -1.5, 10, 1.2);
+          ctx.fillStyle = "#7a5610";
+          ctx.fillRect(-6.6, -2.2, 1.2, 4.4);
+          ctx.fillStyle = "rgba(255,255,255,0.75)";
+          ctx.fillRect(-5, -1.6, 10, 0.9);
         }
         ctx.restore();
       }
@@ -671,8 +705,11 @@
         ctx.translate(a * width * 0.06, a * height * 0.3);
       }
       ctx.translate(pivotX + swayX + recoilX, pivotY + swayY + recoilY + reloadDip);
-      ctx.rotate(recoilRot + reloadTilt);
+      ctx.rotate(recoilRot + reloadTilt + this.recoil * 0.02 * Math.sin(this.recoil * 9));
       ctx.translate(-pivotX, -pivotY);
+      // Slide / bolt blowback: gun body snaps back along its axis on firing
+      const blow = this.recoil * (weaponId === "pistol" ? 9 : 5);
+      ctx.translate(blow * 0.8, blow * 0.6);
 
       // Muzzle flash behind/at barrel tip
       const mx = x + w * spec.muzzleNorm[0];
@@ -688,10 +725,17 @@
         ctx.drawImage(img, x, y, w, h);
         ctx.restore();
 
-        // Warm muzzle-flash reflection glow cast onto front of gun
+        // Warm specular muzzle-flash glint sweeping across the receiver
         if (this.muzzleFlash > 0.08) {
           ctx.save();
           ctx.globalCompositeOperation = "lighter";
+          const sx0 = x + w * (0.25 + 0.3 * (1 - this.muzzleFlash));
+          const sg = ctx.createLinearGradient(sx0, y + h * 0.2, sx0 + w * 0.22, y + h * 0.55);
+          sg.addColorStop(0, "rgba(255, 210, 130, 0)");
+          sg.addColorStop(0.5, "rgba(255, 225, 160, " + this.muzzleFlash * 0.28 + ")");
+          sg.addColorStop(1, "rgba(255, 210, 130, 0)");
+          ctx.fillStyle = sg;
+          ctx.fillRect(x, y, w, h);
           const lightR = w * 0.48;
           const lg = ctx.createRadialGradient(mx, my, 4, mx + w * 0.14, my + h * 0.1, lightR);
           lg.addColorStop(0, `rgba(255, 190, 80, ${this.muzzleFlash * 0.45})`);
@@ -741,6 +785,29 @@
       }
       ctx.closePath();
       ctx.fill();
+
+      // Fiery elongated petals licking out along the barrel axis (up-left in hip view)
+      ctx.globalCompositeOperation = "lighter";
+      const petals = 4;
+      for (let i = 0; i < petals; i++) {
+        const ang = -Math.PI * 0.72 + (i - (petals - 1) / 2) * 0.42 + Math.sin(this.muzzleSeed * 3 + i) * 0.12;
+        const len = size * (0.9 + 0.35 * ((i * 3) % 3) / 2) * (0.6 + 0.4 * a);
+        const wdt = size * 0.16;
+        ctx.save();
+        ctx.rotate(ang);
+        const pg = ctx.createLinearGradient(0, 0, len, 0);
+        pg.addColorStop(0, "rgba(255, 250, 220, " + a * 0.95 + ")");
+        pg.addColorStop(0.45, "rgba(255, 170, 40, " + a * 0.75 + ")");
+        pg.addColorStop(1, "rgba(255, 70, 10, 0)");
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.moveTo(0, -wdt);
+        ctx.quadraticCurveTo(len * 0.6, -wdt * 0.7, len, 0);
+        ctx.quadraticCurveTo(len * 0.6, wdt * 0.7, 0, wdt);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
       ctx.restore();
     }
   }

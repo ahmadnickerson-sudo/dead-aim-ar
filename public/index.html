@@ -7,6 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#07111e" />
   <title>DEAD AIM AR — Tactical Camera Shooter</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='none' stroke='%2338bdf8' stroke-width='2'/%3E%3Ccircle cx='8' cy='8' r='1.6' fill='%23f59e0b'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -96,21 +97,15 @@
     <!-- Bottom-Left Weapon Switcher (SVG silhouettes, no numbers) -->
     <div class="weapon-bar" role="group" aria-label="Weapons">
       <button class="w-btn active" data-weapon="pistol" type="button" title="9mm Tactical Pistol">
-        <svg viewBox="0 0 64 32" class="w-svg" aria-hidden="true">
-          <path d="M8 9h38v7H34l-3 12h-9l2-12H8z M46 11h5v3h-5z M18 16h11v4h-8z" fill="currentColor"/>
-        </svg>
+        <img class="w-img" src="assets/gun-pistol.png" alt="" draggable="false" />
         <span class="w-name">9MM</span>
       </button>
       <button class="w-btn" data-weapon="rifle" type="button" title="M4 Carbine">
-        <svg viewBox="0 0 76 32" class="w-svg" aria-hidden="true">
-          <path d="M4 12h16v2h6v-4h16v3h10v2h18v3H52v3H42l-2 8h-6l2-8h-8l-3 9h-6l2-9h-7v-3H4z M29 7h10v3H29z" fill="currentColor"/>
-        </svg>
+        <img class="w-img" src="assets/gun-rifle.png" alt="" draggable="false" />
         <span class="w-name">M4</span>
       </button>
       <button class="w-btn" data-weapon="shotgun" type="button" title="12-Gauge Pump Shotgun">
-        <svg viewBox="0 0 76 32" class="w-svg" aria-hidden="true">
-          <path d="M4 14l14-2h52v3H48v3H30l-3 7h-8l2-6-17 3z M32 16h18v4H32z" fill="currentColor"/>
-        </svg>
+        <img class="w-img" src="assets/gun-shotgun.png" alt="" draggable="false" />
         <span class="w-name">12G</span>
       </button>
     </div>

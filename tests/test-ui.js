@@ -153,6 +153,76 @@ async function run() {
     assert.strictEqual(st.adsOn, false, "E should toggle ADS off");
     console.log("[UI TEST] ADS toggle, sights view & ADS firing on all 3 weapons OK");
 
+    // ===== AUDIO: unlock, playback path, mute/unmute =====
+    const audio0 = await page.evaluate(() => window.SoundEngine.getDebugState());
+    assert.ok(audio0.fallbackClips >= 7, "Fallback WAV clips should be pre-rendered");
+    await page.click("#btn-mute"); // mute
+    let a1 = await page.evaluate(() => window.SoundEngine.getDebugState());
+    assert.strictEqual(a1.muted, true, "First mute tap should mute");
+    await page.click("#btn-mute"); // unmute -> unlock + confirmation click
+    await page.waitForTimeout(300);
+    a1 = await page.evaluate(() => window.SoundEngine.getDebugState());
+    assert.strictEqual(a1.muted, false, "Second mute tap should unmute");
+    assert.strictEqual(a1.ctxState, "running", "AudioContext should be running after gesture (got " + a1.ctxState + ")");
+    const playsBefore = a1.stats.webPlays + a1.stats.fallbackPlays;
+    await page.evaluate(() => {
+      const S = window.SoundEngine;
+      S.playPistol(); S.playRifle(); S.playShotgun(); S.playReload(); S.playHitmarker(); S.playExplosion();
+    });
+    // Simulate iOS interruption: suspend context, then a tap should revive it
+    await page.evaluate(() => window.SoundEngine.ctx.suspend());
+    await page.mouse.click(420, 200);
+    await page.waitForTimeout(300);
+    const a2 = await page.evaluate(() => window.SoundEngine.getDebugState());
+    assert.strictEqual(a2.ctxState, "running", "Tap should resume a suspended/interrupted AudioContext");
+    assert.ok(a2.stats.webPlays + a2.stats.fallbackPlays >= playsBefore + 6, "Each sound call should play via Web Audio or fallback");
+    // Force fallback path: if context can't run, HTML5 clip should play instead
+    await page.evaluate(() => { window.SoundEngine.ctx.suspend(); window.SoundEngine.playPistol(); });
+    const a3 = await page.evaluate(() => window.SoundEngine.getDebugState());
+    assert.ok(a3.stats.fallbackPlays >= 1, "HTML5 fallback should play when Web Audio is not running");
+    await page.mouse.click(420, 200);
+    await page.waitForTimeout(200);
+    console.log("[UI TEST] Audio unlock/resume, sound playback, fallback & mute toggle OK");
+
+    // ===== ROOM-INTERACTIVE PRACTICE TARGETS: cover anchoring, hit reactions, return fire =====
+    let cs = await page.evaluate(() => window.__DEADAIM__.getState());
+    assert.ok(cs.practiceAI.length > 0 && cs.practiceAI.every((t) => t.cover === "barrier"), "Simulated arena targets should anchor to shoot-house barriers");
+    await page.screenshot({ path: path.join(__dirname, "..", "shots", "08-sim-cover-peek.png") });
+    await page.evaluate(() => window.__DEADAIM__.setDebugCover([
+      { cls: "couch", x: 0.08, y: 0.55, w: 0.36, h: 0.4 },
+      { cls: "chair", x: 0.62, y: 0.42, w: 0.2, h: 0.5 },
+    ]));
+    await page.waitForTimeout(2200);
+    cs = await page.evaluate(() => window.__DEADAIM__.getState());
+    assert.strictEqual(cs.coverCount, 2, "Injected room cover should be tracked");
+    assert.ok(cs.practiceAI.every((t) => t.cover === "couch" || t.cover === "chair"), "Targets should anchor to detected room cover");
+    const sidesSeen = new Set();
+    for (let k = 0; k < 16; k++) {
+      await page.waitForTimeout(250);
+      const s2 = await page.evaluate(() => window.__DEADAIM__.getState());
+      s2.practiceAI.forEach((t) => { sidesSeen.add(t.side); });
+    }
+    assert.ok(sidesSeen.size >= 2, "Targets should peek from different sides/top of cover");
+    await page.screenshot({ path: path.join(__dirname, "..", "shots", "09-room-cover-peek.png") });
+    const hpBefore = (await page.evaluate(() => window.__DEADAIM__.getState())).hp;
+    await page.evaluate(() => window.__DEADAIM__.reactAll());
+    await page.waitForTimeout(80);
+    cs = await page.evaluate(() => window.__DEADAIM__.getState());
+    assert.ok(cs.practiceAI.every((t) => t.ai === "flinch"), "Hit targets should flinch");
+    await page.screenshot({ path: path.join(__dirname, "..", "shots", "10-hit-flinch-sparks.png") });
+    await page.waitForTimeout(700);
+    cs = await page.evaluate(() => window.__DEADAIM__.getState());
+    assert.ok(cs.practiceAI.some((t) => t.ai === "duck" || t.peek < 0.9), "Hit targets should duck back behind cover");
+    let tookDamage = false;
+    for (let k = 0; k < 40 && !tookDamage; k++) {
+      await page.waitForTimeout(250);
+      tookDamage = (await page.evaluate(() => window.__DEADAIM__.getState())).hp < hpBefore;
+    }
+    assert.ok(tookDamage, "Targets should lean out and fire back, dealing light damage");
+    await page.screenshot({ path: path.join(__dirname, "..", "shots", "11-enemy-return-fire.png") });
+    await page.evaluate(() => window.__DEADAIM__.setDebugCover(null));
+    console.log("[UI TEST] Cover-anchored peek/duck AI, hit flinch & enemy return fire OK");
+
     // Verify zero console/page errors
     assert.strictEqual(consoleErrors.length, 0, "Console errors: " + consoleErrors.join("; "));
     assert.strictEqual(pageErrors.length, 0, "Page errors: " + pageErrors.join("; "));

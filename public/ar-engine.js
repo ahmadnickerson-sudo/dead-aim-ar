@@ -9,6 +9,9 @@
     white: { label: "White", hex: "#f8fafc" },
   };
 
+  const COVER_CLASSES = new Set(["chair", "couch", "dining table", "bed", "tv", "potted plant", "bench", "refrigerator", "suitcase", "laptop", "microwave", "oven", "sink", "toilet"]);
+
+
   function classifyRgbToShirtColor(r, g, b) {
     const rn = r / 255;
     const gn = g / 255;
@@ -78,6 +81,22 @@
       this.realDetections = [];
       this.practiceTargets = [];
       this.practiceMode = false;
+      this.coverObjects = [];
+      this.coverIsReal = false;
+      this.impactSparks = [];
+      this.enemyShots = [];
+      this.pendingPlayerDamage = 0;
+      this.lastW = 844;
+      this.lastH = 390;
+      this.gyro = { active: false, ref: null, dx: 0, dy: 0, tx: 0, ty: 0, listening: false };
+      this.coverObjects = [];
+      this.coverIsReal = false;
+      this.impactSparks = [];
+      this.enemyShots = [];
+      this.pendingPlayerDamage = 0;
+      this.lastW = 844;
+      this.lastH = 390;
+      this.gyro = { active: false, ref: null, dx: 0, dy: 0, tx: 0, ty: 0, listening: false };
 
       this.sampleCanvas = document.createElement("canvas");
       this.sampleCanvas.width = 48;
@@ -208,35 +227,27 @@
     }
 
     update(dt, now, width, height) {
+      this.lastW = width;
+      this.lastH = height;
+      this.lastW = width;
+      this.lastH = height;
       if (this.practiceMode) {
         if (this.practiceTargets.length < 3) {
           this.practiceTargets.push(
             this.respawnSinglePracticeTarget(width, height, this.practiceTargets.length)
           );
         }
-        const padX = width * 0.08;
-        const minY = height * 0.16;
-        const maxY = height * 0.82;
-        for (const t of this.practiceTargets) {
-          t.x += t.vx * dt;
-          t.y += t.vy * dt;
-          if (t.x < padX) {
-            t.x = padX;
-            t.vx = Math.abs(t.vx);
-          } else if (t.x + t.w > width - padX) {
-            t.x = width - padX - t.w;
-            t.vx = -Math.abs(t.vx);
-          }
-          if (t.y < minY) {
-            t.y = minY;
-            t.vy = Math.abs(t.vy);
-          } else if (t.y + t.h > maxY) {
-            t.y = maxY - t.h;
-            t.vy = -Math.abs(t.vy);
-          }
+        this._updateGyro(dt);
+        const covers = this.getCoverList(width, height);
+        for (let i = 0; i < this.practiceTargets.length; i++) {
+          const t = this.practiceTargets[i];
+          if (covers) this._updateCoverAI(t, i, dt, width, height, covers);
+          else this._updateRoamAI(t, dt, width, height);
           t.hitFlash = Math.max(0, t.hitFlash - dt * 5.5);
+          t.flinch = Math.max(0, (t.flinch || 0) - dt * 4);
         }
       }
+      this._updateFx(dt);
 
       if (
         this.cameraReady &&
@@ -255,7 +266,7 @@
 
     async _runDetection(canvasW, canvasH) {
       try {
-        const preds = await this.model.detect(this.video, 6, 0.42);
+        const preds = await this.model.detect(this.video, 20, 0.4);
         const vw = this.video.videoWidth || 1280;
         const vh = this.video.videoHeight || 720;
 
@@ -266,32 +277,332 @@
         const offsetY = (canvasH - drawH) / 2;
 
         const out = [];
+        const covers = [];
         for (const p of preds) {
-          if (p.class !== "person") continue;
           const [bx, by, bw, bh] = p.bbox;
           const sx = bx * scale + offsetX;
           const sy = by * scale + offsetY;
           const sw = bw * scale;
           const sh = bh * scale;
-
-          const heightRatio = Math.max(0.08, Math.min(1.0, sh / canvasH));
-          const distanceM = Math.max(0.8, Math.min(25, (0.68 / heightRatio) * 2.2));
-          const shirtColor = this._sampleTorsoColor(bx, by, bw, bh);
-
-          out.push({
-            id: "person-" + out.length,
-            kind: "person",
-            x: sx,
-            y: sy,
-            w: sw,
-            h: sh,
-            score: p.score,
-            distanceM,
-            shirtColor,
-          });
+          if (p.class === "person") {
+            const heightRatio = Math.max(0.08, Math.min(1.0, sh / canvasH));
+            const distanceM = Math.max(0.8, Math.min(25, (0.68 / heightRatio) * 2.2));
+            const shirtColor = this._sampleTorsoColor(bx, by, bw, bh);
+            out.push({
+              id: "person-" + out.length,
+              kind: "person",
+              x: sx, y: sy, w: sw, h: sh,
+              score: p.score,
+              distanceM,
+              shirtColor,
+            });
+          } else if (COVER_CLASSES.has(p.class) && p.score >= 0.45 && sw > 36 && sh > 28) {
+            covers.push({ cls: p.class, x: sx, y: sy, w: sw, h: sh, score: p.score });
+          }
+        }
+        const z = this.viewZoom || 1;
+        if (z !== 1) {
+          const cxz = canvasW / 2, cyz = canvasH / 2;
+          for (const o of out) { o.x = cxz + (o.x - cxz) * z; o.y = cyz + (o.y - cyz) * z; o.w *= z; o.h *= z; }
+          for (const o of covers) { o.x = cxz + (o.x - cxz) * z; o.y = cyz + (o.y - cyz) * z; o.w *= z; o.h *= z; }
         }
         this.realDetections = out;
+        if (!this.debugCover) this._mergeCoverObjects(covers);
       } catch {}
+    }
+
+    // Temporal smoothing of cover boxes (match by class + IoU, lerp, expire unseen)
+    _mergeCoverObjects(found) {
+      const prev = this.coverObjects;
+      const used = new Set();
+      const next = [];
+      for (const f of found) {
+        let best = null, bestIou = 0.2;
+        for (const c of prev) {
+          if (c.cls !== f.cls || used.has(c)) continue;
+          const ix = Math.max(0, Math.min(c.x + c.w, f.x + f.w) - Math.max(c.x, f.x));
+          const iy = Math.max(0, Math.min(c.y + c.h, f.y + f.h) - Math.max(c.y, f.y));
+          const inter = ix * iy;
+          const iou = inter / (c.w * c.h + f.w * f.h - inter || 1);
+          if (iou > bestIou) { bestIou = iou; best = c; }
+        }
+        if (best) {
+          used.add(best);
+          const k = 0.35;
+          best.x += (f.x - best.x) * k;
+          best.y += (f.y - best.y) * k;
+          best.w += (f.w - best.w) * k;
+          best.h += (f.h - best.h) * k;
+          best.score = f.score;
+          best.missed = 0;
+          next.push(best);
+        } else {
+          next.push({ ...f, missed: 0 });
+        }
+      }
+      for (const c of prev) {
+        if (!used.has(c) && !next.includes(c)) {
+          c.missed = (c.missed || 0) + 1;
+          if (c.missed < 8) next.push(c);
+        }
+      }
+      // largest first, cap at 6
+      next.sort((a, b) => b.w * b.h - a.w * a.h);
+      this.coverObjects = next.slice(0, 6);
+      this.coverIsReal = this.coverObjects.length > 0;
+    }
+
+    getCoverList(width, height) {
+      if (this.debugCover) { this._applyDebugCover(width, height); return this.coverObjects; }
+      if (this.cameraMode === "camera" && this.coverObjects.length > 0) return this.coverObjects;
+      if (this.cameraMode !== "camera") {
+        const horizonY = height * 0.56;
+        return [
+          { cls: "barrier", x: width * 0.06, y: horizonY - 54, w: 92, h: 82, sim: true },
+          { cls: "barrier", x: width * 0.82, y: horizonY - 62, w: 102, h: 90, sim: true },
+          { cls: "barrier", x: width * 0.42, y: horizonY - 30, w: 128, h: 48, sim: true },
+        ];
+      }
+      return null; // live camera but no detected furniture: targets roam in the open
+    }
+
+    _initAI(t) {
+      if (t.ai) return;
+      t.ai = "peek";
+      t.aiT = 0.6 + Math.random() * 1.4;
+      t.coverIdx = -1;
+      t.side = Math.random() < 0.5 ? -1 : 1;
+      t.peek = 0; // 0 hidden behind cover .. 1 fully exposed
+      t.flinch = 0;
+      t.telegraph = 0;
+      t.muzzle = 0;
+      t.lean = 0;
+    }
+
+    _assignCover(t, i, covers, width) {
+      // spread targets across covers; prefer distinct covers
+      const idx = i % covers.length;
+      t.coverIdx = idx;
+      t.side = i % 2 === 0 ? -1 : 1;
+      if (covers.length === 1) t.side = i === 1 ? 1 : -1;
+    }
+
+    _coverAnchor(t, c) {
+      // Position target relative to cover depending on peek side
+      const h = t.h, w = t.w;
+      if (t.side === 0) {
+        // peek over the top
+        t.tx = c.x + c.w * 0.5 - w * 0.5 + (t.topJitter || 0);
+        t.ty = c.y - h * (0.42 + 0.36 * t.peek);
+      } else {
+        const edge = t.side < 0 ? c.x : c.x + c.w;
+        // hidden: center tucked behind cover; exposed: mostly outside the edge
+        const hiddenX = t.side < 0 ? c.x + w * 0.15 : c.x + c.w - w * 1.15;
+        const exposedX = t.side < 0 ? edge - w * 0.92 : edge - w * 0.08;
+        t.tx = hiddenX + (exposedX - hiddenX) * t.peek;
+        t.ty = c.y + c.h - h * 0.98 - (t.side === 0 ? 0 : 0);
+        // keep feet near cover bottom but not below it too far
+        t.ty = Math.min(t.ty, c.y + c.h - h * 0.55);
+        t.ty = Math.max(t.ty, c.y - h * 0.35);
+      }
+    }
+
+    _updateCoverAI(t, i, dt, width, height, covers) {
+      this._initAI(t);
+      if (t.coverIdx < 0 || t.coverIdx >= covers.length) this._assignCover(t, i, covers, width);
+      const c = covers[t.coverIdx];
+      t.aiT -= dt;
+      t.muzzle = Math.max(0, (t.muzzle || 0) - dt * 9);
+
+      if (t.ai === "peek") {
+        t.peek = Math.min(1, t.peek + dt * 2.6);
+        if (t.aiT <= 0) {
+          // decide to fire or reposition
+          if (Math.random() < 0.7) { t.ai = "aim"; t.aiT = 0.75; }
+          else { t.ai = "duck"; t.aiT = 0.7 + Math.random() * 0.8; }
+        }
+      } else if (t.ai === "aim") {
+        t.peek = Math.min(1, t.peek + dt * 3);
+        t.telegraph = 1 - Math.max(0, t.aiT) / 0.75;
+        if (t.aiT <= 0) {
+          t.telegraph = 0;
+          t.muzzle = 1;
+          this._enemyFire(t);
+          t.ai = "peek";
+          t.aiT = 1.0 + Math.random() * 1.4;
+        }
+      } else if (t.ai === "duck") {
+        t.telegraph = 0;
+        t.peek = Math.max(0, t.peek - dt * 3.4);
+        if (t.aiT <= 0 && t.peek <= 0.02) {
+          // pop out from a different side / top
+          const r = Math.random();
+          t.side = r < 0.4 ? -1 : r < 0.8 ? 1 : 0;
+          t.topJitter = (Math.random() - 0.5) * c.w * 0.4;
+          if (covers.length > 1 && Math.random() < 0.35) t.coverIdx = (t.coverIdx + 1) % covers.length;
+          t.ai = "peek";
+          t.aiT = 1.2 + Math.random() * 1.6;
+        }
+      } else if (t.ai === "flinch") {
+        t.telegraph = 0;
+        t.peek = Math.max(0.35, t.peek - dt * 1.5);
+        if (t.aiT <= 0) { t.ai = "duck"; t.aiT = 0.9 + Math.random() * 0.7; }
+      }
+
+      this._coverAnchor(t, c);
+      // smooth toward anchor
+      const k = Math.min(1, dt * 9);
+      t.x += (t.tx - t.x) * k;
+      t.y += (t.ty - t.y) * k;
+      // gyro room anchoring: simulated arena only (in live camera the detected
+      // furniture boxes already move with the camera image)
+      const useGyro = this.cameraMode !== "camera";
+      t.gx = useGyro ? this.gyro.dx : 0;
+      t.gy = useGyro ? this.gyro.dy : 0;
+      t.cover = c;
+      // keep anchored targets on screen
+      if (t.x < 2) t.x = 2;
+      if (t.x + t.w > width - 2) t.x = width - 2 - t.w;
+      if (t.y < height * 0.1) t.y = height * 0.1;
+    }
+
+    _updateRoamAI(t, dt, width, height) {
+      this._initAI(t);
+      t.cover = null;
+      t.gx = this.cameraMode !== "camera" ? this.gyro.dx * 0.6 : 0;
+      t.gy = this.cameraMode !== "camera" ? this.gyro.dy * 0.6 : 0;
+      t.aiT -= dt;
+      t.muzzle = Math.max(0, (t.muzzle || 0) - dt * 9);
+      if (t.ai === "flinch" || t.ai === "duck") {
+        // crouch in the open
+        t.peek = Math.max(0.3, t.peek - dt * 3);
+        if (t.aiT <= 0) { t.ai = "peek"; t.aiT = 1.2 + Math.random(); }
+      } else {
+        t.peek = Math.min(1, t.peek + dt * 3);
+        if (t.ai === "aim") {
+          t.telegraph = 1 - Math.max(0, t.aiT) / 0.75;
+          if (t.aiT <= 0) { t.telegraph = 0; t.muzzle = 1; this._enemyFire(t); t.ai = "peek"; t.aiT = 1.4 + Math.random() * 1.5; }
+        } else if (t.aiT <= 0) {
+          if (Math.random() < 0.55) { t.ai = "aim"; t.aiT = 0.75; }
+          else t.aiT = 1 + Math.random();
+        }
+      }
+      const speedMul = t.ai === "duck" || t.ai === "flinch" ? 0.25 : 1;
+      t.x += t.vx * dt * speedMul;
+      t.y += t.vy * dt * speedMul;
+      const padX = width * 0.08;
+      if (t.x < padX) { t.x = padX; t.vx = Math.abs(t.vx); }
+      else if (t.x + t.w > width - padX) { t.x = width - padX - t.w; t.vx = -Math.abs(t.vx); }
+      const minY = height * 0.16, maxY = height * 0.82;
+      if (t.y < minY) { t.y = minY; t.vy = Math.abs(t.vy); }
+      else if (t.y + t.h > maxY) { t.y = maxY - t.h; t.vy = -Math.abs(t.vy); }
+    }
+
+    _enemyFire(t) {
+      const sx = t.x + t.w * (t.side < 0 ? 0.15 : 0.85) + (t.gx || 0);
+      const sy = t.y + t.h * 0.42 + (t.gy || 0);
+      const hit = Math.random() < 0.55;
+      this.enemyShots.push({
+        x1: sx, y1: sy,
+        x2: this.lastW * 0.5 + (hit ? 0 : (Math.random() - 0.5) * this.lastW * 0.5),
+        y2: this.lastH * 0.55 + (hit ? 0 : (Math.random() - 0.5) * this.lastH * 0.4),
+        life: 0.16, maxLife: 0.16,
+      });
+      if (hit) this.pendingPlayerDamage += 6;
+    }
+
+    consumePlayerDamage() {
+      const d = this.pendingPlayerDamage;
+      this.pendingPlayerDamage = 0;
+      return d;
+    }
+
+    // Called when the player hits a practice target (non-lethal)
+    reactToHit(t, hitX, hitY) {
+      if (!t || t.kind !== "practice") return;
+      this._initAI(t);
+      t.flinch = 1;
+      t.ai = "flinch";
+      t.aiT = 0.28;
+      t.telegraph = 0;
+      const x = (hitX != null ? hitX : t.x + t.w * 0.5) + (t.gx || 0);
+      const y = (hitY != null ? hitY : t.y + t.h * 0.35) + (t.gy || 0);
+      for (let i = 0; i < 9; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 90 + Math.random() * 200;
+        this.impactSparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40, life: 0.25 + Math.random() * 0.2, maxLife: 0.45 });
+      }
+      this.impactSparks.push({ x, y, flash: true, life: 0.12, maxLife: 0.12 });
+    }
+
+    _updateFx(dt) {
+      for (let i = this.impactSparks.length - 1; i >= 0; i--) {
+        const p = this.impactSparks[i];
+        if (!p.flash) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 520 * dt; }
+        p.life -= dt;
+        if (p.life <= 0) this.impactSparks.splice(i, 1);
+      }
+      for (let i = this.enemyShots.length - 1; i >= 0; i--) {
+        this.enemyShots[i].life -= dt;
+        if (this.enemyShots[i].life <= 0) this.enemyShots.splice(i, 1);
+      }
+      // cover objects drift with gyro too
+    }
+
+    // Debug/test hook: inject cover boxes as fractions {cls,x,y,w,h} of the canvas.
+    // Treated like live detections; pass null to clear.
+    setDebugCover(list) {
+      this.debugCover = list && list.length ? list : null;
+      if (!this.debugCover) this.coverObjects = [];
+    }
+
+    _applyDebugCover(width, height) {
+      if (!this.debugCover) return;
+      this.coverObjects = this.debugCover.map((c) => ({
+        cls: c.cls || "couch", x: c.x * width, y: c.y * height, w: c.w * width, h: c.h * height, score: 0.9, missed: 0, debug: true,
+      }));
+    }
+
+    // ---------- Gyroscope room anchoring ----------
+    enableGyro() {
+      if (this.gyro.listening) return;
+      const start = () => {
+        this.gyro.listening = true;
+        window.addEventListener("deviceorientation", (e) => this._onOrient(e), true);
+      };
+      try {
+        if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+          DeviceOrientationEvent.requestPermission().then((r) => { if (r === "granted") start(); }).catch(() => {});
+        } else if (typeof DeviceOrientationEvent !== "undefined") {
+          start();
+        }
+      } catch (_) {}
+    }
+
+    _onOrient(e) {
+      if (e.alpha == null && e.beta == null) return;
+      const landscape = window.innerWidth >= window.innerHeight;
+      // horizontal pan: alpha in portrait, beta in landscape (approx.)
+      const yaw = landscape ? (e.beta || 0) : (e.alpha || 0);
+      const pitch = landscape ? (e.gamma || 0) : (e.beta || 0);
+      if (this.gyro.ref == null) this.gyro.ref = { yaw, pitch };
+      let dyaw = yaw - this.gyro.ref.yaw;
+      if (dyaw > 180) dyaw -= 360;
+      if (dyaw < -180) dyaw += 360;
+      const dpitch = pitch - this.gyro.ref.pitch;
+      // slow re-center so drift doesn't push targets away
+      this.gyro.ref.yaw += dyaw * 0.002;
+      this.gyro.ref.pitch += dpitch * 0.002;
+      const pxPerDeg = this.lastW / 65;
+      this.gyro.tx = Math.max(-this.lastW * 0.45, Math.min(this.lastW * 0.45, -dyaw * pxPerDeg));
+      this.gyro.ty = Math.max(-this.lastH * 0.35, Math.min(this.lastH * 0.35, dpitch * pxPerDeg * 0.6));
+      this.gyro.active = true;
+    }
+
+    _updateGyro(dt) {
+      const k = Math.min(1, dt * 10);
+      this.gyro.dx += (this.gyro.tx - this.gyro.dx) * k;
+      this.gyro.dy += (this.gyro.ty - this.gyro.dy) * k;
     }
 
     _sampleTorsoColor(bx, by, bw, bh) {
@@ -333,14 +644,17 @@
       let bestDist = Infinity;
 
       for (const t of targets) {
-        const clampedX = Math.max(t.x, Math.min(cx, t.x + t.w));
-        const clampedY = Math.max(t.y, Math.min(cy, t.y + t.h));
+        if (t.kind === "practice" && t.cover && t.peek < 0.22) continue; // hidden behind cover
+        const gx = t.gx || 0, gy = t.gy || 0;
+        const tx0 = t.x + gx, ty0 = t.y + gy;
+        const clampedX = Math.max(tx0, Math.min(cx, tx0 + t.w));
+        const clampedY = Math.max(ty0, Math.min(cy, ty0 + t.h));
         const dx = cx - clampedX;
         const dy = cy - clampedY;
         const dist = Math.hypot(dx, dy);
 
         if (dist <= spreadRadiusPx) {
-          const centerDist = Math.hypot(cx - (t.x + t.w / 2), cy - (t.y + t.h / 2));
+          const centerDist = Math.hypot(cx - (tx0 + t.w / 2), cy - (ty0 + t.h / 2));
           if (centerDist < bestDist) {
             bestDist = centerDist;
             best = t;
@@ -352,6 +666,7 @@
 
     drawSimulatedArena(ctx, width, height, now) {
       const horizonY = height * 0.56;
+      const gActive = this.practiceMode && this.gyro.active;
       const vpX = width * 0.5 + Math.sin(now * 0.00045) * 14;
 
       // 1. Atmospheric industrial shoot-house wall & ceiling gradient
@@ -426,9 +741,12 @@
       }
 
       // 6. 3D-shaded CQB tactical cover barriers & steel crates
+      ctx.save();
+      if (gActive) ctx.translate(this.gyro.dx, this.gyro.dy);
       this._drawCoverBarrier(ctx, width * 0.06, horizonY - 54, 92, 82, true);
       this._drawCoverBarrier(ctx, width * 0.82, horizonY - 62, 102, 90, false);
       this._drawCoverBarrier(ctx, width * 0.42, horizonY - 30, 128, 48, true);
+      ctx.restore();
 
       // Subtle top watermark
       ctx.save();
@@ -464,14 +782,63 @@
       const targets = this.getActiveTargets();
       const pulse = 0.5 + 0.5 * Math.sin((now || performance.now()) * 0.008);
 
+      if (this.practiceMode && (this.cameraMode === "camera" || this.debugCover) && this.coverObjects.length) {
+        ctx.save();
+        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.55)";
+        ctx.lineWidth = 1.4;
+        ctx.font = "700 10px ui-monospace, monospace";
+        for (const c of this.coverObjects) {
+          ctx.strokeRect(c.x, c.y, c.w, c.h);
+          ctx.fillStyle = "rgba(251, 191, 36, 0.75)";
+          ctx.fillText("COVER - " + c.cls.toUpperCase(), c.x + 4, Math.max(12, c.y - 4));
+        }
+        ctx.restore();
+      }
+
       for (const t of targets) {
         const colorInfo = SHIRT_COLORS[t.shirtColor] || SHIRT_COLORS.red;
+        const gx = t.kind === "practice" ? t.gx || 0 : 0;
+        const gy = t.kind === "practice" ? t.gy || 0 : 0;
+        const hidden = t.kind === "practice" && t.cover && t.peek < 0.12;
 
-        if (t.kind === "practice") {
-          this._drawTacticalTarget(ctx, t, colorInfo.hex);
+        ctx.save();
+        ctx.translate(gx, gy);
+
+        const cover = t.kind === "practice" ? t.cover : null;
+        if (cover) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(-gx - 4, -gy - 4, width + 8, height + 8);
+          const ix0 = Math.max(cover.x, t.x - 2);
+          const ix1 = Math.min(cover.x + cover.w, t.x + t.w + 2);
+          if (ix1 > ix0) {
+            ctx.rect(ix0, cover.y, ix1 - ix0, cover.h + 400);
+          }
+          ctx.clip("evenodd");
         }
 
-        // Sleek animated AR lock-on brackets
+        if (t.kind === "practice") {
+          ctx.save();
+          const cxm = t.x + t.w / 2;
+          const feet = t.y + t.h;
+          const crouch = t.cover ? 1 : 0.72 + 0.28 * (t.peek == null ? 1 : t.peek);
+          ctx.translate(cxm, feet);
+          ctx.scale(1, crouch);
+          if (t.flinch > 0) ctx.rotate((t.side || 1) * 0.12 * t.flinch);
+          ctx.translate(-cxm, -feet);
+          this._drawTacticalTarget(ctx, t, colorInfo.hex);
+          this._drawTargetGunAndTelegraph(ctx, t, now);
+          ctx.restore();
+        }
+
+        if (cover) ctx.restore();
+
+        if (hidden) {
+          ctx.restore();
+          continue;
+        }
+
         const bx = t.x;
         const by = t.y;
         const bw = t.w;
@@ -485,26 +852,21 @@
         ctx.shadowColor = t.hitFlash > 0 ? "#ffffff" : "#38bdf8";
         ctx.shadowBlur = 8;
 
-        // 4 corner brackets with breathing lock-on pulse
         ctx.beginPath();
         ctx.moveTo(bx - pad, by - pad + corner);
         ctx.lineTo(bx - pad, by - pad);
         ctx.lineTo(bx - pad + corner, by - pad);
-
         ctx.moveTo(bx + bw + pad - corner, by - pad);
         ctx.lineTo(bx + bw + pad, by - pad);
         ctx.lineTo(bx + bw + pad, by - pad + corner);
-
         ctx.moveTo(bx - pad, by + bh + pad - corner);
         ctx.lineTo(bx - pad, by + bh + pad);
         ctx.lineTo(bx - pad + corner, by + bh + pad);
-
         ctx.moveTo(bx + bw + pad - corner, by + bh + pad);
         ctx.lineTo(bx + bw + pad, by + bh + pad);
         ctx.lineTo(bx + bw + pad, by + bh + pad - corner);
         ctx.stroke();
 
-        // Center chest lock-on diamond
         const tcx = bx + bw * 0.5;
         const tcy = by + bh * 0.36;
         ctx.strokeStyle = t.hitFlash > 0 ? "#ffffff" : "rgba(255, 255, 255, 0.55)";
@@ -517,14 +879,13 @@
         ctx.closePath();
         ctx.stroke();
 
-        // Glassmorphic distance & callsign pill above bracket
-        const distText = `> ${t.distanceM.toFixed(1)}m`;
+        const distText = "> " + t.distanceM.toFixed(1) + "m";
         let label = distText;
         if (t.kind === "person" && opponents && opponents.length > 0) {
           const matched = opponents.find((o) => o.shirtColor === t.shirtColor);
-          if (matched) label = `${matched.name} • ${distText}`;
+          if (matched) label = matched.name + " - " + distText;
         } else if (t.kind === "practice") {
-          label = `${t.name} • ${distText}`;
+          label = t.name + " - " + distText;
         }
 
         ctx.shadowBlur = 0;
@@ -536,14 +897,13 @@
         const py = Math.max(46, by - 32);
 
         ctx.fillStyle = "rgba(6, 13, 24, 0.84)";
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+        ctx.strokeStyle = t.telegraph > 0 ? "rgba(248, 113, 113, 0.95)" : "rgba(56, 189, 248, 0.55)";
         ctx.lineWidth = 1.1;
         ctx.beginPath();
         ctx.roundRect(px, py, pillW, pillH, 6);
         ctx.fill();
         ctx.stroke();
 
-        // Shirt color indicator dot
         ctx.fillStyle = colorInfo.hex;
         ctx.beginPath();
         ctx.arc(px + 10, py + pillH / 2, 4, 0, Math.PI * 2);
@@ -554,7 +914,6 @@
         ctx.textBaseline = "middle";
         ctx.fillText(label, px + 18, py + pillH / 2 + 0.5);
 
-        // Segmented tactical health bar
         if (t.kind === "practice") {
           const barW = Math.min(bw, 82);
           const barX = bx + (bw - barW) / 2;
@@ -567,7 +926,79 @@
         }
 
         ctx.restore();
+        ctx.restore();
       }
+
+      for (const p of this.impactSparks) {
+        const a = Math.max(0, p.life / p.maxLife);
+        if (p.flash) {
+          const g = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, 22);
+          g.addColorStop(0, "rgba(255, 250, 220, " + a + ")");
+          g.addColorStop(0.5, "rgba(255, 170, 60, " + a * 0.6 + ")");
+          g.addColorStop(1, "rgba(255, 120, 20, 0)");
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 22, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = "rgba(255, " + Math.floor(190 + 50 * a) + ", 90, " + a + ")";
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03);
+          ctx.stroke();
+        }
+      }
+
+      for (const sh of this.enemyShots) {
+        const a = Math.max(0, sh.life / sh.maxLife);
+        ctx.save();
+        ctx.strokeStyle = "rgba(255, 70, 60, " + a + ")";
+        ctx.shadowColor = "#ff3b30";
+        ctx.shadowBlur = 8;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(sh.x1, sh.y1);
+        ctx.lineTo(sh.x2, sh.y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    _drawTargetGunAndTelegraph(ctx, t, now) {
+      if (t.peek != null && t.peek < 0.3) return;
+      const dir = t.side < 0 ? -1 : 1;
+      const gx = t.x + t.w * (dir < 0 ? 0.2 : 0.8);
+      const gy = t.y + t.h * 0.42;
+      ctx.save();
+      ctx.fillStyle = "#0b0f16";
+      ctx.fillRect(Math.min(gx, t.x + t.w / 2), gy - 2, Math.abs(gx - (t.x + t.w / 2)) + t.w * 0.25, 4);
+      if (t.telegraph > 0) {
+        const blink = 0.55 + 0.45 * Math.sin((now || 0) * 0.03);
+        ctx.strokeStyle = "rgba(255, 40, 40, " + (0.35 + 0.55 * t.telegraph * blink) + ")";
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(gx, gy);
+        ctx.lineTo(this.lastW * 0.5, this.lastH * 0.55);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(255, 50, 50, " + (0.6 + 0.4 * blink) + ")";
+        ctx.beginPath();
+        ctx.arc(gx, gy, 2.5 + 2 * t.telegraph, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (t.muzzle > 0) {
+        const g = ctx.createRadialGradient(gx, gy, 1, gx, gy, 18 * t.muzzle + 4);
+        g.addColorStop(0, "rgba(255, 255, 230, " + t.muzzle + ")");
+        g.addColorStop(0.5, "rgba(255, 160, 40, " + t.muzzle * 0.8 + ")");
+        g.addColorStop(1, "rgba(255, 80, 0, 0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(gx, gy, 22, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     _drawTacticalTarget(ctx, t, accentHex) {

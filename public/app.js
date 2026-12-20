@@ -84,13 +84,16 @@
   }
 
   // Unlock audio on first gesture (iOS Safari)
-  const unlockOnce = () => {
-    window.SoundEngine.unlock();
-    window.removeEventListener("pointerdown", unlockOnce);
-    window.removeEventListener("touchstart", unlockOnce);
-  };
-  window.addEventListener("pointerdown", unlockOnce, { passive: true });
-  window.addEventListener("touchstart", unlockOnce, { passive: true });
+  // Keep re-unlocking on every gesture: iOS can re-suspend/interrupt audio after camera start or tab switches
+  const unlockAudio = () => window.SoundEngine.unlock();
+  ["touchstart", "touchend", "pointerdown", "click", "keydown"].forEach((ev) =>
+    window.addEventListener(ev, unlockAudio, { passive: true, capture: true })
+  );
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") unlockAudio();
+  });
+  window.addEventListener("pageshow", unlockAudio);
+  window.addEventListener("focus", unlockAudio);
 
   // Canvas resize
   function resize() {
@@ -392,7 +395,8 @@
       target.hp -= dmg;
       target.hitFlash = 1.0;
       const killed = target.hp <= 0;
-      weaponRenderer.addDamageNumber(tx, ty, killed ? "ELIMINATED!" : "-" + dmg, killed);
+      if (!killed) arEngine.reactToHit(target, tx + (target.gx || 0), ty + (target.gy || 0));
+      weaponRenderer.addDamageNumber(tx + (target.gx || 0), ty + (target.gy || 0), killed ? "ELIMINATED!" : "-" + dmg, killed);
       if (killed) {
         window.SoundEngine.playKillConfirm();
         state.soloKills += 1;
@@ -538,7 +542,10 @@
     checkOrientation();
 
     arEngine.setPracticeMode(true, window.innerWidth, window.innerHeight);
-    arEngine.initCamera().then((ok) => { if (ok) arEngine.loadPersonDetector(); });
+    arEngine.initCamera().then((ok) => {
+      window.SoundEngine.unlock(); // camera start can interrupt iOS audio
+      if (ok) arEngine.loadPersonDetector();
+    });
 
     clearInterval(state.soloTimerInterval);
     state.soloTimerInterval = setInterval(() => {
@@ -660,7 +667,10 @@
         updateScoreTimerUI();
         checkOrientation();
         arEngine.setPracticeMode(false);
-        arEngine.initCamera().then((ok) => { if (ok) arEngine.loadPersonDetector(); });
+        arEngine.initCamera().then((ok) => {
+          window.SoundEngine.unlock();
+          if (ok) arEngine.loadPersonDetector();
+        });
         break;
 
       case "timer_tick":
@@ -1072,7 +1082,18 @@
     ret.style.opacity = String(Math.max(0, 1 - ads * 1.25));
 
     weaponRenderer.update(dt, now);
+    arEngine.viewZoom = vidScale;
     arEngine.update(dt, now, w, h);
+    if (state.isSolo && state.screen === "playing") {
+      const edmg = arEngine.consumePlayerDamage();
+      if (edmg > 0 && state.hp > 0) {
+        state.hp = Math.max(0, state.hp - edmg);
+        flashDamageVignette();
+        updateHealthUI();
+      }
+    } else {
+      arEngine.consumePlayerDamage();
+    }
 
     ctx.clearRect(0, 0, w, h);
 
@@ -1109,6 +1130,12 @@
   requestAnimationFrame(frame);
 
   // Read-only state hook for automated verification
+  // Gyroscope room anchoring (iOS needs requestPermission inside a user gesture)
+  const enableGyroOnce = () => { try { arEngine.enableGyro(); } catch (_) {} };
+  ["touchend", "pointerdown", "click"].forEach((ev) =>
+    window.addEventListener(ev, enableGyroOnce, { passive: true, capture: true })
+  );
+
   window.__DEADAIM__ = {
     getState: () => ({
       screen: state.screen,
@@ -1119,8 +1146,16 @@
       hp: state.hp,
       soloKills: state.soloKills,
       practiceTargetCount: arEngine.practiceTargets.length,
+      coverCount: arEngine.coverObjects.length,
+      gyroActive: arEngine.gyro.active,
+      practiceAI: arEngine.practiceTargets.map((t) => ({
+        ai: t.ai, peek: Number((t.peek || 0).toFixed(2)), side: t.side, cover: t.cover ? t.cover.cls : null,
+        x: Math.round(t.x + (t.gx || 0)), y: Math.round(t.y + (t.gy || 0)), hp: t.hp,
+      })),
       adsOn: state.adsOn,
       adsProgress: Number(state.adsProgress.toFixed(3)),
     }),
+    setDebugCover: (l) => arEngine.setDebugCover(l),
+    reactAll: () => arEngine.practiceTargets.forEach((t) => arEngine.reactToHit(t)),
   };
 })();
